@@ -1,0 +1,17 @@
+# 대용량/로컬 전용
+models/
+tools/
+*.gguf
+config.json
+apps.json
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 기타
+logs/
+.vscode/

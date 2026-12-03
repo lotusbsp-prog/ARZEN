@@ -1,0 +1,22 @@
+{
+  "apps": [
+    {
+      "title": "카카오톡",
+      "aliases": ["카톡", "톡"],
+      "path": "C:\\Program Files (x86)\\Kakao\\KakaoTalk\\KakaoTalk.exe",
+      "processes": ["KakaoTalk.exe"]
+    },
+    {
+      "title": "리그 오브 레전드",
+      "aliases": ["롤", "lol"],
+      "path": "D:\\Riot Games\\Riot Client\\RiotClientServices.exe",
+      "args": ["--launch-product=league_of_legends", "--launch-patchline=live"],
+      "processes": ["LeagueClient.exe", "League of Legends.exe"]
+    },
+    {
+      "title": "노션",
+      "aliases": ["notion"],
+      "processes": ["Notion.exe"]
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+"""메모리 모듈 테스트. 실행: python -m unittest discover tests"""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from arzen.chat import Conversation
+from arzen.llm import LLMBackend, LLMError
+from arzen.memory import MemoryManager, MemoryStore
+from arzen.memory.store import NO_MEMORY
+
+
+class ScriptedBackend(LLMBackend):
+    """요약 요청이면 summary를, 아니면 reply를 돌려준다."""
+
+    def __init__(self, summary="- 사용자는 막걸리를 만들고 있다", reply="네, 알겠어요.", fail=False):
+        self.summary = summary
+        self.reply = reply
+        self.fail = fail
+        self.calls = []
+
+    def stream_chat(self, messages):
+        self.calls.append(list(messages))
+        if self.fail:
+            raise LLMError("서버 꺼짐")
+        is_summary = "장기 기억으로 저장" in messages[0].content
+        yield self.summary if is_summary else self.reply
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = MemoryStore(Path(self.tmp.name) / "sub" / "arzen.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def test_creates_folder_and_saves(self):
+        sid = self.store.start_session()
+        self.store.add_message(sid, "user", "안녕하세요")
+        msgs = self.store.messages(sid)
+        self.assertEqual(msgs[0].content, "안녕하세요")
+        self.assertIn("+09:00", msgs[0].created_at)  # 한국 시간
+
+    def test_pending_and_recent(self):
+        a = self.store.start_session()
+        b = self.store.start_session()
+        self.assertEqual(self.store.pending_sessions(), [a, b])
+        self.store.end_session(a, "- 요약 A")
+        self.store.end_session(b, NO_MEMORY)
+        self.assertEqual(self.store.pending_sessions(), [])
+        recent = self.store.recent_summaries()
+        self.assertEqual([s.summary for s in recent], ["- 요약 A"])  # '없음' 제외
+
+    def test_persists_after_reopen(self):
+        path = Path(self.tmp.name) / "p.db"
+        s1 = MemoryStore(path)
+        sid = s1.start_session()
+        s1.end_session(sid, "- 기억")
+        s1.close()
+        s2 = MemoryStore(path)
+        self.assertEqual(s2.recent_summaries()[0].summary, "- 기억")
+        s2.close()
+
+
+class ManagerTest(unittest.TestCase):
+    def setUp(self):
+        self.store = MemoryStore(":memory:")
+
+    def test_full_cycle(self):
+        backend = ScriptedBackend()
+        mgr = MemoryManager(self.store, backend)
+        mgr.begin()
+        conv = Conversation(backend, "시스템", on_message=mgr.record)
+        conv.ask("나 막걸리 만들고 있어")
+        mgr.finish()
+
+        mgr2 = MemoryManager(self.store, backend)
+        mgr2.begin()
+        context = mgr2.build_context()
+        self.assertIn("막걸리", context)
+
+        conv2 = Conversation(backend, "시스템", memory_context=context)
+        conv2.ask("기억나?")
+        system = backend.calls[-1][0].content
+        self.assertIn("[이전 대화 기억]", system)
+        self.assertIn("막걸리", system)
+
+    def test_empty_session_not_saved(self):
+        mgr = MemoryManager(self.store, ScriptedBackend())
+        mgr.begin()
+        mgr.finish()
+        self.assertEqual(self.store.recent_summaries(), [])
+        self.assertEqual(self.store.pending_sessions(), [])
+
+    def test_crash_recovered_next_start(self):
+        backend = ScriptedBackend()
+        mgr = MemoryManager(self.store, backend)
+        mgr.begin()
+        mgr.record("user", "질문")
+        mgr.record("assistant", "답")
+        # finish() 없이 종료 (비정상 종료 가정)
+        mgr2 = MemoryManager(self.store, backend)
+        processed = mgr2.begin()
+        self.assertEqual(processed, 1)
+        self.assertEqual(len(self.store.recent_summaries()), 1)
+
+    def test_finish_failure_keeps_pending(self):
+        mgr = MemoryManager(self.store, ScriptedBackend(fail=True))
+        mgr.begin()
+        mgr.record("user", "질문")
+        with self.assertRaises(LLMError):
+            mgr.finish()
+        self.assertEqual(len(self.store.pending_sessions()), 1)
+
+    def test_context_limit_keeps_newest(self):
+        for i in range(5):
+            sid = self.store.start_session()
+            self.store.end_session(sid, f"- 기억{i} " + "가" * 100)
+        mgr = MemoryManager(self.store, ScriptedBackend(), context_max_chars=300)
+        context = mgr.build_context()
+        self.assertIn("기억4", context)
+        self.assertNotIn("기억0", context)
+        self.assertLessEqual(len(context), 300 + 10)
+
+    def test_failed_answer_not_recorded(self):
+        mgr = MemoryManager(self.store, ScriptedBackend())
+        mgr.begin()
+        conv = Conversation(ScriptedBackend(fail=True), "시스템", on_message=mgr.record)
+        with self.assertRaises(LLMError):
+            conv.ask("질문")
+        self.assertEqual(self.store.message_count(mgr.session_id), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
