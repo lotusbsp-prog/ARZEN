@@ -71,6 +71,10 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("skill.run", "만든 기능 실행", "전에 만든 기능을 실행한다",
                  {"name": "기능 이름"}, {"input": "기능에 넘길 추가 정보"}, risk=Risk.LIGHT),
         ToolSpec("skill.list", "만든 기능 목록", "지금까지 만든 기능 목록을 보여 준다"),
+        ToolSpec("skill.fix", "만든 기능 고치기", "만든 기능의 코드를 고쳐서 다시 실행한다",
+                 {"name": "기능 이름"}, {"problem": "고칠 점", "input": "이번 실행에 넘길 값"}, risk=Risk.LIGHT),
+        ToolSpec("skill.delete", "만든 기능 지우기", "만든 기능을 지운다 (복원 가능)",
+                 {"name": "기능 이름"}, risk=Risk.CHANGE),
         ToolSpec("process.list", "실행 중인 프로그램 확인", "현재 실행 중인 프로그램 목록을 확인한다"),
         ToolSpec("system.time", "현재 시각 확인", "현재 날짜와 시각을 확인한다"),
         ToolSpec("file.list", "폴더 내용 보기", "폴더 안의 파일 목록을 본다",
@@ -89,7 +93,7 @@ TOOLS: dict[str, ToolSpec] = {
 }
 
 
-SKILL_TOOLS = {"skill.create", "skill.run", "skill.list"}
+SKILL_TOOLS = {"skill.create", "skill.run", "skill.list", "skill.fix", "skill.delete"}
 ROUTINE_TOOLS = {"routine.save", "routine.run", "routine.list", "routine.delete"}
 
 

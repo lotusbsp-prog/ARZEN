@@ -16,7 +16,7 @@ from arzen.core.planner import PLANNER_PROMPT
 from arzen.llm import LLMBackend
 from arzen.security import SecurityError, fingerprint, needs_approval
 from arzen.skills import SkillManager, inspect_code
-from tests.test_actions import FakeOps, ScriptedPlanner, plan_of
+from tests.test_actions import EchoBackend, FakeOps, ScriptedPlanner, plan_of
 
 DATE_FOLDER = '''```python
 import os
@@ -229,3 +229,113 @@ def run(args):
         report = engine.run(plan, fingerprint(plan))
         self.assertTrue(report.ok, report.describe())
         self.assertEqual((self.desktop / "메모.txt").read_text(encoding="utf-8"), "안녕")
+
+
+class SequenceBackend(LLMBackend):
+    """코드 생성 요청마다 준비한 답을 차례로 돌려준다."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests = []
+
+    def stream_chat(self, messages):
+        self.requests.append(messages)
+        yield self.replies.pop(0)
+
+
+GOOD_MB = '''```python
+DESCRIPTION = "크기를 MB로 알려 준다"
+def run(args):
+    return "184.8MB예요."
+```'''
+CRASHY = '''```python
+DESCRIPTION = "가장 큰 파일"
+def run(args):
+    raise KeyError("downloads")
+```'''
+
+
+class RetryFixDeleteTest(SkillTestBase):
+    def manager(self, replies):
+        self.backend = SequenceBackend(replies)
+        self.skills.backend = self.backend
+        return self.skills
+
+    def test_retry_after_format_error(self):
+        m = self.manager(["```python\ndef nope(:\n```", GOOD_MB])
+        info = m.create("find_largest_file", "가장 큰 파일")
+        self.assertEqual(info.description, "크기를 MB로 알려 준다")
+        retry_msg = self.backend.requests[1][-1].content
+        self.assertIn("문법 오류", retry_msg)          # 두 번째 요청에 오류 내용 전달
+
+    def test_gives_up_after_attempts(self):
+        m = self.manager(["엉뚱한 답", "def main(): pass"])
+        with self.assertRaises(OpsError) as ctx:
+            m.create("find_largest_file", "x")
+        self.assertIn("2번 시도", str(ctx.exception))
+        self.assertFalse((m.folder / "find_largest_file.py").exists())
+
+    def test_fix_uses_last_error_and_needs_reapproval(self):
+        m = self.manager([CRASHY, GOOD_MB])
+        info = m.create("find_largest_file", "x")
+        m.approve(info.name, info.sha)
+        with self.assertRaises(OpsError) as ctx:
+            m.run("find_largest_file")
+        self.assertIn("고쳐줘", str(ctx.exception))
+        fixed = m.fix("find_largest_file", "MB로")
+        request = self.backend.requests[-1][-1].content
+        self.assertIn("KeyError", request)            # 최근 실행 오류 전달
+        self.assertIn("raise KeyError", request)      # 기존 코드 전달
+        self.assertFalse(fixed.approved)              # 바뀐 코드는 다시 승인 필요
+        self.assertEqual(len(list((m.folder / "_trash").glob("find_largest_file.*.py"))), 1)  # 이전 코드 보관
+        m.approve(fixed.name, fixed.sha)
+        self.assertEqual(m.run("find_largest_file"), "184.8MB예요.")
+
+    def test_delete_moves_to_trash(self):
+        m = self.manager([GOOD_MB])
+        info = m.create("find_largest_file", "x")
+        m.approve(info.name, info.sha)
+        msg = m.delete("find_largest_file")
+        self.assertIn("_trash", msg)
+        self.assertFalse(info.path.exists())
+        self.assertEqual(m.list(), [])
+        self.assertNotIn("find_largest_file", m._registry())
+
+    def test_flow_fix_and_delete_through_assistant(self):
+        m = self.manager([CRASHY, GOOD_MB])
+        engine = ActionEngine(FakeOps(), skills=m)
+        out = []
+        planner = ScriptedPlanner({
+            "만들어": plan_of(("skill.create", {"name": "find_largest_file", "goal": "x"})),
+            "고쳐줘": plan_of(("skill.fix", {"name": "find_largest_file", "problem": "MB"})),
+            "지워": plan_of(("skill.delete", {"name": "find_largest_file"})),
+        })
+        a = Assistant(Conversation(EchoBackend(), "s"), planner, engine,
+                      write=lambda *x, **k: out.append("".join(map(str, x))))
+        a.handle("만들어")
+        a.handle("응")
+        self.assertIn("KeyError", out[-1])
+        a.handle("고쳐줘")
+        self.assertIsNotNone(a.pending)               # 고친 코드 → 승인 필요
+        a.handle("응")
+        self.assertIn("184.8MB예요", out[-1])
+        a.handle("지워")
+        self.assertIsNotNone(a.pending)               # 지우기 → 승인 필요
+        a.handle("응")
+        self.assertIn("지웠어요", out[-1])
+        self.assertEqual(m.list(), [])
+
+
+class ExistingCreateTest(SkillTestBase):
+    def test_create_of_existing_skill_reuses_it(self):
+        engine = ActionEngine(FakeOps(), skills=self.skills)
+        info = self.skills.create("make_date_folder", "x")
+        self.skills.approve(info.name, info.sha)
+        calls = self.backend.calls
+        plan = plan_of(("skill.create", {"name": "make_date_folder", "goal": "또 만들기"}))
+        engine.prepare(plan)
+        self.assertEqual(self.backend.calls, calls)          # 코드를 새로 만들지 않음
+        self.assertEqual(plan.actions[0].tool, "skill.run")
+        self.assertFalse(needs_approval(plan))               # 이미 승인된 기능이라 바로 실행
+        report = engine.run(plan, None)
+        self.assertTrue(report.ok, report.describe())

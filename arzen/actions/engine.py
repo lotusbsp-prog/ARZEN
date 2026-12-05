@@ -21,7 +21,8 @@ from .routines import RoutineStore
 from .todos import TodoStore
 
 # 승인 전에 실제 대상을 확정해야 하는 작업
-RESOLVED_TOOLS = {"file.open", "file.move", "file.delete", "todo.delete", "skill.run", "routine.delete"}
+RESOLVED_TOOLS = {"file.open", "file.move", "file.delete", "todo.delete", "skill.run", "skill.delete",
+                  "routine.delete"}
 MAX_PLAN_ACTIONS = 15  # 루틴을 펼친 뒤 한 번에 실행할 최대 작업 수
 
 WEEKDAYS = "월화수목금토일"
@@ -78,9 +79,15 @@ class ActionEngine:
             if action.tool == "routine.run":
                 # 루틴은 저장된 단계로 펼친다 → 각 단계의 위험 등급대로 승인 규칙이 적용됨
                 expanded += self.routines.get(action.args["name"])
-            elif action.tool == "skill.create":
-                # 새 기능 코드를 만들어 저장한 뒤, '승인 전 스킬 실행' 작업으로 바꾼다
-                info = self._skills().create(action.args["name"], action.args["goal"])
+            elif action.tool in ("skill.create", "skill.fix"):
+                # 기능 코드를 새로 만들거나 고쳐서 저장한 뒤, '승인 전 스킬 실행' 작업으로 바꾼다
+                if action.tool == "skill.create" and self._skills().exists(action.args["name"]):
+                    # 분류기가 이미 있는 기능을 또 만들려고 하면 새로 만들지 않고 기존 기능을 쓴다
+                    info = self._skills().info(action.args["name"])
+                elif action.tool == "skill.create":
+                    info = self._skills().create(action.args["name"], action.args["goal"])
+                else:
+                    info = self._skills().fix(action.args["name"], action.args.get("problem", ""))
                 run_args = {"name": info.name}
                 if action.args.get("input"):
                     run_args["input"] = action.args["input"]
@@ -122,6 +129,7 @@ class ActionEngine:
                        "file.delete": self._file_delete,
                        "todo.delete": lambda r: self.todos.delete(r["ids"]),
                        "skill.run": lambda r: self._skill_run(action, r),
+                       "skill.delete": lambda r: self._skills().delete(action.args["name"]),
                        "routine.delete": lambda r: self.routines.delete(action.args["name"])}[action.tool]
             return handler(resolved)
         handler = {
@@ -196,6 +204,10 @@ class ActionEngine:
         if action.tool == "routine.delete":
             steps = self.routines.describe(a["name"])
             return {"files": [f"{a['name']}: " + " → ".join(steps)], "steps": steps}
+        if action.tool == "skill.delete":
+            info = self._skills().info(a["name"])
+            return {"files": [f"{info.name}: {info.description}", "→ skills/_trash/ 로 옮겨요 (복원 가능)"],
+                    "sha": info.sha}
         if action.tool == "skill.run":
             info = self._skills().info(a["name"])
             lines = [f"기능: {info.name} — {info.description}"]

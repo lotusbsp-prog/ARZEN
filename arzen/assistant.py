@@ -89,6 +89,8 @@ class Assistant:
             return
         if any(a.tool == "skill.create" for a in plan.actions):
             self.write("(할 수 있는 도구가 없어서 새 기능을 만드는 중이에요. 잠시만요...)")
+        if any(a.tool == "skill.fix" for a in plan.actions):
+            self.write("(기능 코드를 고치는 중이에요. 잠시만요...)")
         try:
             self.engine.prepare(plan)  # 파일 작업은 승인 전에 실제 대상을 확정
         except OpsError as e:

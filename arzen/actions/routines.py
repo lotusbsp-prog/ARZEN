@@ -19,7 +19,8 @@ from .system_ops import OpsError
 
 MAX_STEPS = 10
 MAX_ROUTINES = 50
-FORBIDDEN = {"routine.save", "routine.run", "routine.list", "routine.delete", "skill.create", "arzen.exit"}
+FORBIDDEN = {"routine.save", "routine.run", "routine.list", "routine.delete",
+             "skill.create", "skill.fix", "skill.delete", "arzen.exit"}
 
 
 class RoutineStore:

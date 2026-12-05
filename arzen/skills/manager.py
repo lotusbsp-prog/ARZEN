@@ -55,7 +55,10 @@ GEN_PROMPT = """너는 Windows용 파이썬 3.12 코드를 작성한다. 출력�
 - 파일 삭제, 시스템 설정 변경, 네트워크 접속은 하지 않는다
 - 이미 있는 파일을 덮어쓰지 않는다
 - 오류가 나면 예외를 그대로 두지 말고 실패 이유를 문장으로 반환한다
+- 결과 문장은 사람이 읽기 쉽게: 파일 크기는 KB·MB·GB(소수점 한 자리), 날짜는 "12월 5일 오후 3시" 형식, 경로 대신 파일 이름
 - print 하지 않는다"""
+
+GEN_ATTEMPTS = 2  # 형식 오류(문법 오류, run 없음)가 나면 오류를 알려 주고 한 번 더 만든다
 
 
 @dataclass
@@ -161,6 +164,9 @@ class SkillManager:
             raise OpsError(f"스킬 이름 형식이 올바르지 않아요: {name!r} (영문 소문자·숫자·밑줄)")
         return self.folder / f"{name}.py"
 
+    def exists(self, name: str) -> bool:
+        return self.path_of(name).exists()
+
     def info(self, name: str) -> SkillInfo:
         path = self.path_of(name)
         if not path.exists():
@@ -194,23 +200,84 @@ class SkillManager:
         return [f"- {s.name}: {s.description}" for s in self.list()]
 
     # --- 생성 ---
-    def create(self, name: str, goal: str) -> SkillInfo:
+    def _generate(self, request: str) -> str:
+        """코드를 만들고 형식을 검사한다. 형식 오류면 오류를 알려 주고 다시 만든다."""
         if self.backend is None:
             raise OpsError("기능을 만들 수 있는 엔진이 없어요.")
-        path = self.path_of(name)
-        if path.exists():
-            raise OpsError(f"'{name}' 기능이 이미 있어요. 그 기능을 쓰거나 다른 이름으로 만들어 주세요.")
-        messages = [Message("system", GEN_PROMPT), Message("user", f"만들 기능: {goal.strip()}")]
-        try:
-            code = extract_code(self.backend.chat(messages))
-        except LLMError as e:
-            raise OpsError(f"기능 코드를 만들지 못했어요: {e}") from e
-        inspect_code(code)  # 형식 확인 (틀리면 저장하지 않음)
+        messages = [Message("system", GEN_PROMPT), Message("user", request)]
+        last_error: OpsError | None = None
+        for _ in range(GEN_ATTEMPTS):
+            try:
+                reply = self.backend.chat(messages)
+            except LLMError as e:
+                raise OpsError(f"기능 코드를 만들지 못했어요: {e}") from e
+            try:
+                code = extract_code(reply)
+                inspect_code(code)
+                return code
+            except OpsError as e:
+                last_error = e
+                messages += [Message("assistant", reply),
+                             Message("user", f"이 코드에 문제가 있어: {e}\n형식을 지켜서 코드 전체를 다시 써 줘.")]
+        raise OpsError(f"{GEN_ATTEMPTS}번 시도했지만 올바른 코드를 만들지 못했어요. ({last_error})")
+
+    def _write(self, path: Path, code: str, request: str) -> None:
         with self._lock:
             self.folder.mkdir(parents=True, exist_ok=True)
-            header = f"# 아르젠이 자동으로 만든 기능 ({datetime.now(KST):%Y-%m-%d %H:%M})\n# 요청: {goal.strip()}\n"
+            first = request.strip().splitlines()[0][:150]
+            header = f"# 아르젠이 자동으로 만든 기능 ({datetime.now(KST):%Y-%m-%d %H:%M})\n# 요청: {first}\n"
             path.write_text(header + code, encoding="utf-8")
+
+    def create(self, name: str, goal: str) -> SkillInfo:
+        path = self.path_of(name)
+        if path.exists():
+            raise OpsError(f"'{name}' 기능이 이미 있어요. 그 기능을 쓰거나, 고쳐 달라고 해 주세요.")
+        code = self._generate(f"만들 기능: {goal.strip()}")
+        self._write(path, code, goal)
         return self.info(name)
+
+    def fix(self, name: str, problem: str = "") -> SkillInfo:
+        """기존 코드 + 요청 + 최근 실행 오류로 다시 작성. 바뀐 코드는 다시 승인을 받아야 실행된다."""
+        old = self.info(name)
+        last_error = self._registry().get(name, {}).get("last_error", "")
+        request = (f"아래 기능을 고쳐 줘. 설명(DESCRIPTION)도 고친 내용에 맞게 쓴다.\n"
+                   f"고칠 점: {problem.strip() or '최근 실행 오류를 해결'}\n"
+                   + (f"최근 실행 오류: {last_error}\n" if last_error else "")
+                   + f"기존 코드:\n```python\n{old.code}```")
+        code = self._generate(request)
+        self._backup(old.path)
+        self._write(old.path, code, f"고침: {problem.strip() or last_error or '오류 수정'}")
+        with self._lock:
+            data = self._registry()
+            data.get(name, {}).pop("last_error", None)
+            self._save_registry(data)
+        return self.info(name)
+
+    def delete(self, name: str) -> str:
+        """삭제 대신 skills/_trash/ 로 옮기고 승인 기록을 지운다 (복원 가능)."""
+        info = self.info(name)
+        dest = self._backup(info.path, move=True)
+        with self._lock:
+            data = self._registry()
+            data.pop(name, None)
+            self._save_registry(data)
+        return f"'{name}' 기능을 지웠어요. (복원하려면 skills/_trash/{dest.name} 을 skills 폴더로 옮기면 돼요)"
+
+    def _backup(self, path: Path, move: bool = False) -> Path:
+        trash = self.folder / "_trash"
+        trash.mkdir(parents=True, exist_ok=True)
+        dest = trash / f"{path.stem}.{datetime.now(KST):%Y%m%d-%H%M%S}.py"
+        if move:
+            os.replace(path, dest)
+        else:
+            dest.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        return dest
+
+    def _record_error(self, name: str, error: str) -> None:
+        with self._lock:
+            data = self._registry()
+            data.setdefault(name, {})["last_error"] = error[:500]
+            self._save_registry(data)
 
     # --- 실행 ---
     def run(self, name: str, user_input: str = "", timeout: int = RUN_TIMEOUT) -> str:
@@ -223,6 +290,7 @@ class SkillManager:
                 cwd=str(self.folder), creationflags=CREATE_NO_WINDOW,
             )
         except subprocess.TimeoutExpired as e:
+            self._record_error(name, f"{timeout}초 시간 초과")
             raise OpsError(f"'{name}' 기능이 {timeout}초 안에 끝나지 않아서 중단했어요.") from e
         out = proc.stdout.decode("utf-8", errors="replace").strip().splitlines()
         try:
@@ -231,7 +299,9 @@ class SkillManager:
             result = {}
         if not result:
             err = proc.stderr.decode("utf-8", errors="replace").strip().splitlines()
-            raise OpsError(f"'{name}' 기능 실행 실패: {err[-1] if err else '결과 없음'}")
+            self._record_error(name, err[-1] if err else "결과 없음")
+            raise OpsError(f"'{name}' 기능 실행 실패: {err[-1] if err else '결과 없음'} (\"고쳐줘\"라고 하면 다시 만들어요)")
         if not result.get("ok"):
-            raise OpsError(f"'{name}' 기능 실행 중 오류: {result.get('error')}")
+            self._record_error(name, f"{result.get('error')}\n{result.get('trace', '')}")
+            raise OpsError(f"'{name}' 기능 실행 중 오류: {result.get('error')} (\"고쳐줘\"라고 하면 다시 만들어요)")
         return str(result.get("result"))
