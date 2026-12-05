@@ -65,6 +65,13 @@ class InspectTest(unittest.TestCase):
         joined = " ".join(warnings)
         self.assertIn("rmtree", joined)
         self.assertIn("subprocess", joined)
+        _, w = inspect_code('import os\ndef run(args):\n    return os.path.expanduser("~\\\\Desktop")\n')
+        self.assertTrue(any("expanduser" in x for x in w))
+        self.assertTrue(any("경로 직접 지정" in x for x in w))
+        _, w = inspect_code('def run(args):\n    return open(r"C:\\Users\\a.txt").read()\n')
+        self.assertTrue(any("경로 직접 지정" in x for x in w))
+        _, w = inspect_code('def run(args):\n    return args["folders"]["desktop"]\n')
+        self.assertEqual(w, [])
         with self.assertRaises(OpsError):
             inspect_code("def run(args):\n  return (")   # 문법 오류
         with self.assertRaises(OpsError):

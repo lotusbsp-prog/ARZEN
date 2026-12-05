@@ -50,7 +50,8 @@ GEN_PROMPT = """너는 Windows용 파이썬 3.12 코드를 작성한다. 출력�
 - def run(args: dict) -> str: 작업을 수행하고, 결과를 존댓말 한국어 한 문장으로 반환
 - 표준 라이브러리만 사용 (pip 설치 필요한 모듈 금지)
 - args["input"]: 사용자가 준 추가 정보 문자열 (없으면 빈 문자열)
-- args["folders"]: 사용자 폴더 경로 딕셔너리 (desktop, documents, downloads, pictures, music, videos). 경로를 직접 추측하지 말고 이것을 쓴다
+- args["folders"]: 사용자 폴더 경로 딕셔너리 (desktop, documents, downloads, pictures, music, videos).
+  바탕화면은 args["folders"]["desktop"] 처럼 반드시 이것을 쓴다. os.path.expanduser, "C:\\..." 같은 경로를 직접 만들지 않는다
 - 파일 삭제, 시스템 설정 변경, 네트워크 접속은 하지 않는다
 - 이미 있는 파일을 덮어쓰지 않는다
 - 오류가 나면 예외를 그대로 두지 말고 실패 이유를 문장으로 반환한다
@@ -99,6 +100,12 @@ def inspect_code(code: str) -> tuple[str, list[str]]:
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
             if name in RISKY_CALLS:
                 warnings[f"{name}(): {RISKY_CALLS[name]}"] = None
+            if name in ("expanduser", "getenv", "home"):
+                warnings[f"{name}(): 폴더 경로를 직접 추측함 (OneDrive PC에서는 다른 위치일 수 있음, args['folders'] 권장)"] = None
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            v = node.value
+            if re.match(r"^[A-Za-z]:[\\/]", v) or re.search(r"(^|[\\/~])(Desktop|Documents|Downloads)([\\/]|$)", v):
+                warnings[f"경로 직접 지정 {v[:40]!r} (PC마다 위치가 다를 수 있음, args['folders'] 권장)"] = None
     return description or "(설명 없음)", list(warnings)
 
 
