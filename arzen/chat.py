@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Callable, Iterator
 
 from .llm import LLMBackend, Message
+from .llm.lang_filter import ForeignWordFilter
 
 MessageHook = Callable[[str, str], None]
 
@@ -16,12 +17,14 @@ class Conversation:
         max_history_turns: int = 20,
         memory_context: str = "",
         on_message: MessageHook | None = None,
+        korean_only: bool = True,
     ) -> None:
         self.backend = backend
         self.system_prompt = system_prompt
         self.max_history_turns = max_history_turns
         self.memory_context = memory_context
         self.on_message = on_message
+        self.korean_only = korean_only  # 답변에 섞인 한자·일본 문자·베트남어 단어 걸러 내기
         self._history: list[Message] = []
 
     @property
@@ -31,13 +34,26 @@ class Conversation:
     def reset(self) -> None:
         self._history.clear()
 
-    def ask_stream(self, user_text: str) -> Iterator[str]:
+    def ask_stream(self, user_text: str, context: str = "") -> Iterator[str]:
+        """context: 이번 질문에만 붙일 참고 자료 (예: 기억 검색 결과). 대화 기록에는 원래 질문만 남는다."""
         self._history.append(Message("user", user_text))
+        messages = self._build_messages()
+        if context:
+            messages[-1] = Message("user", f"{context}\n\n[질문]\n{user_text}")
         parts: list[str] = []
+        lang = ForeignWordFilter() if self.korean_only else None
         try:
-            for chunk in self.backend.stream_chat(self._build_messages()):
-                parts.append(chunk)
-                yield chunk
+            for chunk in self.backend.stream_chat(messages):
+                if lang:
+                    chunk = lang.feed(chunk)
+                if chunk:
+                    parts.append(chunk)
+                    yield chunk
+            if lang:
+                tail = lang.flush()
+                if tail:
+                    parts.append(tail)
+                    yield tail
         except BaseException:
             # 실패한 질문은 기록에서 제거해서 문맥이 꼬이지 않게 한다.
             self._history.pop()

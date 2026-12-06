@@ -1,6 +1,8 @@
 """한 턴의 처리 흐름: 승인 대기 처리 → 요청 분류 → (실행 | 승인 요청 | 되묻기 | 대화)."""
 from __future__ import annotations
 
+import re
+
 from typing import Callable
 
 from .actions import ActionEngine, OpsError
@@ -11,6 +13,18 @@ from .security import PendingApproval, Reply, SecurityError, needs_approval, par
 
 Writer = Callable[..., None]
 
+_RECALL = re.compile(
+    r"(던|었던|았던)\s*적\s*(이\s*)?(있|없)"          # 켰던 적 있어, 말했던 적 있나
+    r"|했었|말했었|얘기했었|었었"                       # 했었나, 말했었지
+    r"|기억\s*(나|해|하니|하냐|안\s*나)"              # 기억나?, 기억해?
+    r"|뭐였(지|더라|어|냐)|뭐라고\s*했|라고\s*했(지|었|나|더라)"  # 뭐였지, 언제라고 했지
+    r"|(저번|지난번|예전|전에|아까)\S*\s.*(했|말|얘기|이야기)"  # 저번에 ~ 얘기한 거
+)
+
+
+def is_recall_question(text: str) -> bool:
+    return bool(_RECALL.search(text))
+
 
 class Assistant:
     def __init__(
@@ -20,6 +34,7 @@ class Assistant:
         engine: ActionEngine | None,
         write: Writer = print,
         debug: bool = False,
+        memory_search=None,
     ) -> None:
         self.conv = conv
         self.planner = planner
@@ -28,9 +43,15 @@ class Assistant:
         self.debug = debug
         self.pending: PendingApproval | None = None
         self.exit_requested = False  # True가 되면 화면(CLI/GUI)이 종료 절차를 밟는다
+        self.memory_search = memory_search  # 검색어 → SearchHit 목록 (None이면 기억 검색 꺼짐)
 
     def handle(self, text: str) -> None:
         if self.pending and self._handle_pending(text):
+            return
+
+        # "~던 적 있어", "~했었나", "기억나" 같은 기억 질문은 분류기 없이 바로 기억을 찾는다
+        if self.memory_search and is_recall_question(text):
+            self._recall(text, text)
             return
 
         if self.planner:
@@ -42,10 +63,30 @@ class Assistant:
                 self.conv.add_exchange(text, plan.question)
                 return
             if plan.kind == ACTION:
+                searches = [a for a in plan.actions if a.tool == "memory.search"]
+                if searches and len(searches) == len(plan.actions):
+                    self._recall(text, " ".join(a.args["query"] for a in searches))
+                    return
+                plan.actions = [a for a in plan.actions if a.tool != "memory.search"]
                 self._handle_action(text, plan)
                 return
 
         self._chat(text)
+
+    def _recall(self, text: str, query: str) -> None:
+        """예전 대화를 찾아서 참고 자료로 붙인 뒤 대화로 답한다."""
+        hits = self.memory_search(query) if self.memory_search else []
+        if self.debug:
+            self.write(f"[디버그] 기억 검색 '{query}': {len(hits)}건")
+        if hits:
+            lines = [f"- ({h.date} {h.kind}) {h.text}" for h in hits]
+            context = ("[참고: 예전 대화 기록에서 찾은 내용. 질문과 관련된 것만 활용하고 날짜를 함께 말한다. "
+                       "기록에 실제로 있는 일만 말하고, 추측해서 덧붙이지 않는다. "
+                       "관련 기록이 없으면 기억나지 않는다고 말한다]\n"
+                       + "\n".join(lines))
+        else:
+            context = "[참고: 예전 대화 기록에서 관련 내용을 찾지 못했다. 지어내지 말고 기억나지 않는다고 말한다]"
+        self._chat(text, context)
 
     # --- 내부 ---
     def _handle_pending(self, text: str) -> bool:
@@ -133,10 +174,10 @@ class Assistant:
         self.write(f"아르젠> {report.describe()}")
         self.conv.add_exchange(text, f"[실행 결과]\n{report.describe()}")
 
-    def _chat(self, text: str) -> None:
+    def _chat(self, text: str, context: str = "") -> None:
         self.write("아르젠> ", end="", flush=True)
         try:
-            for chunk in self.conv.ask_stream(text):
+            for chunk in self.conv.ask_stream(text, context):
                 self.write(chunk, end="", flush=True)
             self.write("")
         except LLMError as e:

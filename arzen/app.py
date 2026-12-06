@@ -14,6 +14,7 @@ from .config import Settings
 from .core import Planner
 from .llm import LLMError, LlamaServerBackend
 from .memory import MemoryManager, MemoryStore
+from .shared import Paths, acquire_lock, migrate, release_lock, resolve_paths
 
 
 def make_backend(settings: Settings) -> LlamaServerBackend:
@@ -33,6 +34,7 @@ def make_backend(settings: Settings) -> LlamaServerBackend:
 class Session:
     assistant: Assistant
     memory: MemoryManager | None
+    paths: Paths | None = None
 
     def warmup(self, notify: Callable[[str], None] = print) -> None:
         """첫 메시지가 느리지 않도록 분류·대화 지시문을 엔진에 미리 읽혀 둔다. 실패해도 계속 진행."""
@@ -50,6 +52,13 @@ class Session:
 
     def close(self, notify: Callable[[str], None] = print) -> None:
         """세션 종료: 이번 대화를 기억으로 정리한다. 실패해도 다음 실행 때 다시 정리된다."""
+        try:
+            self._close_memory(notify)
+        finally:
+            if self.paths:
+                release_lock(self.paths)
+
+    def _close_memory(self, notify: Callable[[str], None]) -> None:
         if not self.memory:
             return
         notify("(이번 대화를 기억으로 정리하는 중...)")
@@ -67,10 +76,23 @@ def build_session(
     notify: Callable[[str], None] = print,
     alert: Callable[[str], None] | None = None,
 ) -> Session:
+    try:
+        paths = resolve_paths(root, settings.data_dir)
+    except ValueError as e:
+        notify(f"[경고] {e} → 이 PC의 data 폴더를 대신 써요.")
+        paths = resolve_paths(root, "data")
+    if paths.shared:
+        copied = migrate(root, paths)
+        if copied:
+            notify(f"(이 PC의 데이터를 공유 폴더로 복사했어요: {', '.join(copied)})")
+        warning = acquire_lock(paths)
+        if warning:
+            notify(f"[경고] {warning}")
+
     memory: MemoryManager | None = None
     memory_context = ""
     if settings.memory_enabled:
-        store = MemoryStore(root / settings.memory_db)
+        store = MemoryStore(paths.memory_db)
         memory = MemoryManager(
             store, backend,
             summary_count=settings.memory_summary_count,
@@ -99,17 +121,25 @@ def build_session(
             for w in warnings:
                 notify(f"[경고] {w}")
             if settings.skills_enabled:
-                skills = SkillManager(root / "skills", backend, folders=ops.known_folders())
-            engine = ActionEngine(ops, log_path=root / "data" / "actions.log",
+                skills = SkillManager(paths.skills, backend, folders=ops.known_folders())
+            engine = ActionEngine(ops, log_path=paths.actions_log,
                                   apps=apps, on_alert=alert,
-                                  todo_path=root / "data" / "todos.json", skills=skills,
-                                  routine_path=root / "data" / "routines.json")
+                                  todo_path=paths.todos, skills=skills,
+                                  routine_path=paths.routines)
             for w in (engine.todos.load_warning, engine.routines.load_warning):
                 if w:
                     notify(f"[경고] {w}")
         except OpsError as e:
             notify(f"[안내] {e} 작업은 계획만 보여드려요.")
-    planner = (Planner(backend, skills=skills, routines=engine.routines if engine else None)
+    planner = (Planner(backend, skills=skills, routines=engine.routines if engine else None,
+                       memory=memory is not None)
                if settings.planner_enabled else None)
-    assistant = Assistant(conv, planner, engine, write=write, debug=settings.debug)
-    return Session(assistant, memory)
+    memory_search = None
+    if memory:
+        # 지금 대화는 이미 문맥에 있으니 검색에서 뺀다
+        from .assistant import is_recall_question
+        memory_search = lambda q: memory.store.search(  # noqa: E731
+            q, exclude_session=memory.session_id, skip_question=is_recall_question)
+    assistant = Assistant(conv, planner, engine, write=write, debug=settings.debug,
+                          memory_search=memory_search)
+    return Session(assistant, memory, paths)

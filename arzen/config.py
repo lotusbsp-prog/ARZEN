@@ -41,7 +41,10 @@ class Settings:
     actions_enabled: bool = True
     debug: bool = False
     memory_enabled: bool = True
-    memory_db: str = "data/arzen.db"
+    # 기억·할 일·루틴·만든 기능을 저장할 폴더. 여러 PC에서 같이 쓰려면 동기화 폴더로
+    # (예: "%OneDrive%\\ARZEN-data"). 기본 "data"는 이 PC에만 저장.
+    data_dir: str = "data"
+    memory_db: str = "data/arzen.db"  # (예전 설정, 지금은 data_dir/arzen.db 를 씀)
     memory_summary_count: int = 5
     memory_context_max_chars: int = 1500
     system_prompt: str = DEFAULT_SYSTEM_PROMPT

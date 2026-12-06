@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -41,6 +42,34 @@ class StoredMessage:
     role: str
     content: str
     created_at: str
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    date: str      # YYYY-MM-DD
+    kind: str      # "요약" 또는 "사용자"/"아르젠"
+    text: str
+    score: int
+
+
+# 검색어 끝에 붙는 조사·어미 (막걸리를 → 막걸리)
+_PARTICLES = ("에서는", "에서", "으로", "이랑", "하고", "까지", "부터", "에게", "한테", "이라", "라고",
+              "을", "를", "이", "가", "은", "는", "에", "랑", "도", "의", "로", "와", "과", "야", "요")
+_STOPWORDS = {"저번", "전에", "아까", "그거", "그것", "뭐였", "뭐라", "말한", "말했", "했던", "했었",
+              "얘기", "이야기", "기억", "나", "내가", "너", "우리", "알려", "찾아"}
+
+
+def search_terms(query: str) -> list[str]:
+    terms = []
+    for word in re.findall(r"[0-9A-Za-z가-힣]+", query.lower()):
+        for p in _PARTICLES:
+            if word.endswith(p) and len(word) - len(p) >= 2:
+                word = word[: -len(p)]
+                break
+        stop = word in _STOPWORDS or any(word.startswith(w) for w in _STOPWORDS if len(w) >= 2)
+        if len(word) >= 2 and not stop and word not in terms:
+            terms.append(word)
+    return terms[:6]
 
 
 @dataclass(frozen=True)
@@ -121,6 +150,46 @@ class MemoryStore:
             (session_id,),
         )
         return [StoredMessage(*r) for r in rows]
+
+    def search(self, query: str, limit: int = 8, exclude_session: int | None = None,
+               skip_question=None) -> list[SearchHit]:
+        """모든 대화와 요약에서 검색어가 많이 들어간 순서(같으면 최근 순)로 찾는다.
+        skip_question(text)->bool: 이 함수에 걸리는 사용자 질문(예: "스키 얘기 했었나?")과
+        그 바로 다음 아르젠 답변은 결과에서 뺀다. 물어본 것 자체는 그 일이 있었다는 증거가 아니라서."""
+        terms = search_terms(query)
+        if not terms:
+            return []
+        like = " OR ".join(["{col} LIKE ?"] * len(terms))
+        params = [f"%{t}%" for t in terms]
+        _, msg_rows = self._exec(
+            "SELECT m.created_at, m.role, m.content, m.id, m.session_id FROM messages m "
+            f"WHERE m.session_id IS NOT ? AND ({like.format(col='m.content')}) ORDER BY m.id DESC LIMIT 200",
+            (exclude_session, *params),
+        )
+        _, sum_rows = self._exec(
+            "SELECT started_at, summary, id FROM sessions "
+            f"WHERE summary IS NOT NULL AND summary != ? AND ({like.format(col='summary')}) ORDER BY id DESC LIMIT 50",
+            (NO_MEMORY, *params),
+        )
+        names = {"user": "사용자", "assistant": "아르젠"}
+        skipped: set[int] = set()
+        if skip_question:
+            _, questions = self._exec(
+                "SELECT id, content FROM messages WHERE role = 'user' AND session_id IS NOT ?", (exclude_session,))
+            for qid, content in questions:
+                if skip_question(content):
+                    skipped |= {qid, qid + 1}  # 질문과 바로 다음 답변
+        hits: list[tuple[int, int, SearchHit]] = []
+        for created, role, content, mid, _sid in msg_rows:
+            if mid in skipped:
+                continue
+            score = sum(content.lower().count(t) for t in terms)
+            hits.append((score, mid, SearchHit(created[:10], names.get(role, role), content[:200], score)))
+        for started, summary, sid in sum_rows:
+            score = sum(summary.lower().count(t) for t in terms) + 1  # 요약은 정리된 정보라 약간 우선
+            hits.append((score, sid * 10**6, SearchHit(started[:10], "요약", summary[:300], score)))
+        hits.sort(key=lambda h: (h[0], h[1]), reverse=True)
+        return [h[2] for h in hits[:limit]]
 
     def message_count(self, session_id: int) -> int:
         _, rows = self._exec("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,))

@@ -58,6 +58,8 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("timer.list", "타이머 목록", "설정된 타이머와 알람을 보여 준다"),
         ToolSpec("timer.cancel", "타이머 취소", "타이머를 취소한다",
                  {}, {"id": "취소할 번호, 생략하면 전부"}, risk=Risk.LIGHT),
+        ToolSpec("memory.search", "기억 찾기", "예전 대화에서 사용자가 말한 내용을 찾는다",
+                 {"query": "찾을 핵심 단어 (예: 막걸리, 과제 마감)"}),
         ToolSpec("routine.save", "루틴 저장", "여러 작업을 이름 하나로 묶어 저장한다",
                  {"name": "루틴 이름", "request": "루틴이 할 작업들을 한 문장으로"}, risk=Risk.LIGHT),
         ToolSpec("routine.run", "루틴 실행", "저장한 루틴을 실행한다", {"name": "루틴 이름"}, risk=Risk.LIGHT),
@@ -94,6 +96,7 @@ TOOLS: dict[str, ToolSpec] = {
 
 
 SKILL_TOOLS = {"skill.create", "skill.run", "skill.list", "skill.fix", "skill.delete"}
+MEMORY_TOOLS = {"memory.search"}
 ROUTINE_TOOLS = {"routine.save", "routine.run", "routine.list", "routine.delete"}
 
 

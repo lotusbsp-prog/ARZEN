@@ -242,7 +242,7 @@ class AssistantFlowTest(unittest.TestCase):
 
     def test_chat(self):
         self.a.handle("안녕")
-        self.assertIn("대화 답변", self.text())
+        self.assertIn("대화 답변", "".join(self.out))  # 답변은 단어 단위로 나뉘어 출력됨
 
 
 if __name__ == "__main__":

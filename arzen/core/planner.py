@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..llm import LLMBackend, LLMError, Message
-from .tools import ROUTINE_TOOLS, SKILL_TOOLS, TOOLS, Risk, tools_prompt
+from .tools import MEMORY_TOOLS, ROUTINE_TOOLS, SKILL_TOOLS, TOOLS, Risk, tools_prompt
 
 CHAT, ACTION, CLARIFY = "chat", "action", "clarify"
 MAX_ACTIONS = 5
@@ -129,12 +129,23 @@ _ROUTINE_EXAMPLES = (
 )
 
 
-def build_prompt(skill_lines: list[str] | None = None, routine_names: list[str] | None = None) -> str:
+_MEMORY_EXAMPLES = (
+    '사용자: 저번에 내가 막걸리 얘기한 거 뭐였지? → {"type": "action", "actions": '
+    '[{"tool": "memory.search", "args": {"query": "막걸리"}}]}\n'
+)
+
+
+def build_prompt(skill_lines: list[str] | None = None, routine_names: list[str] | None = None,
+                 memory: bool = False) -> str:
     """분류 지시문.
     skill_lines: None이면 스킬 기능 꺼짐, 리스트면 지금까지 만든 기능 목록.
     routine_names: None이면 루틴 기능 꺼짐(실행 엔진 없음), 리스트면 저장된 루틴 이름."""
     exclude: set[str] = set()
     extra, examples = "", ""
+    if memory:
+        examples += _MEMORY_EXAMPLES
+    else:
+        exclude |= MEMORY_TOOLS
     if routine_names is None:
         exclude |= ROUTINE_TOOLS
     else:
@@ -178,11 +189,12 @@ PLANNER_PROMPT = build_prompt(None)
 
 
 class Planner:
-    def __init__(self, backend: LLMBackend, skills=None, routines=None) -> None:
+    def __init__(self, backend: LLMBackend, skills=None, routines=None, memory: bool = False) -> None:
         """skills: 스킬 관리자 (prompt_lines() 제공), routines: 루틴 저장소 (names() 제공). None이면 해당 기능 꺼짐."""
         self.backend = backend
         self.skills = skills
         self.routines = routines
+        self.memory = memory
         self.schema = build_schema()
 
     def _messages(self, user_text: str, history: list[Message] | None) -> list[Message]:
@@ -200,7 +212,7 @@ class Planner:
 
     def prompt(self) -> str:
         return build_prompt(self.skills.prompt_lines() if self.skills else None,
-                            self.routines.names() if self.routines else None)
+                            self.routines.names() if self.routines else None, self.memory)
 
     def warmup(self) -> None:
         self.backend.warmup(self._messages("안녕", None))
@@ -217,6 +229,8 @@ class Planner:
             return Plan(CHAT, errors=["스킬 기능이 꺼져 있음"])
         if not self.routines and any(a.tool in ROUTINE_TOOLS for a in plan.actions):
             return Plan(CHAT, errors=["루틴 기능이 꺼져 있음"])
+        if not self.memory and any(a.tool in MEMORY_TOOLS for a in plan.actions):
+            return Plan(CHAT, errors=["기억 기능이 꺼져 있음"])
         return plan
 
 

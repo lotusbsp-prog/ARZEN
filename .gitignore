@@ -12,6 +12,9 @@ __pycache__/
 .venv/
 venv/
 
+# 아르젠이 지운 기능 보관함
+skills/_trash/
+
 # 기타
 logs/
 .vscode/

@@ -13,6 +13,7 @@
 | 종류 | 예시 | 승인 |
 |---|---|---|
 | 대화 | 질문, 설명, 글쓰기 (이전 대화 기억) | - |
+| 기억 찾기 | 저번에 막걸리 얘기 뭐였지?, 과제 마감 언제라고 했지? (모든 예전 대화에서 검색) | 바로 실행 |
 | 프로그램 | 크롬 켜줘, 디코 꺼줘, 지금 뭐 실행 중이야 | 실행·종료는 승인 |
 | 웹 | 유튜브 열어줘 | 승인 |
 | 파일 | 다운로드에 뭐 있어, 보고서 찾아줘, pdf 문서로 옮겨, zip 다 지워(휴지통) | 열기·옮기기·삭제는 승인 |
@@ -24,6 +25,7 @@
 | 새 기능 | (도구가 없는 작업) 바탕화면에 날짜 폴더 만들어줘, 만든 기능 뭐 있어, 그거 고쳐줘, 그 기능 지워 | 처음·고친 뒤 한 번 승인, 지우기 승인 |
 | 기타 | 지금 몇 시야, 아르젠 꺼줘 | 바로 실행 |
 
+※ 여러 PC에서 같은 기억·할 일·루틴·만든 기능을 쓰려면 `config.json`의 `data_dir`을 동기화 폴더로 (SETUP.md).
 ※ 타이머는 아르젠이 켜져 있는 동안만 동작한다. 할 일(`data/todos.json`)과 루틴(`data/routines.json`)은 계속 남는다.
 ※ 루틴은 저장만 하고 바로 실행하지 않는다. 실행할 때 단계 중 승인이 필요한 작업이 있으면 전체를 보여 주고 승인을 받는다.
 
@@ -37,6 +39,8 @@ ARZEN/
 │  ├─ config.py             # 설정 (config.json으로 덮어쓰기 가능)
 │  ├─ chat.py               # 대화 문맥 관리
 │  ├─ app.py                # CLI/GUI 공용 조립
+│  ├─ doctor.py             # 설치 점검 항목
+│  ├─ shared.py             # 데이터 위치(여러 PC 공유), 동시 사용 경고
 │  ├─ controller.py         # 창용 백그라운드 처리·이벤트
 │  ├─ server.py             # llama-server 자동 실행·종료
 │  ├─ assistant.py          # 한 턴 처리 흐름 (승인 대기 → 분류 → 실행/대화)
@@ -50,13 +54,19 @@ ARZEN/
 │     ├─ llama_server.py    # llama-server 백엔드
 │     └─ think_filter.py    # <think> 블록 제거
 ├─ skills/                  # 아르젠이 만든 기능 파일들 + 승인 기록(registry.json)
-├─ scripts/                 # arzen.bat(창), run.bat(터미널), start_server.bat(엔진)
+├─ check.py                 # 설치 점검 (scripts\check.bat)
+├─ SETUP.md                 # 새 PC 설치 안내
+├─ scripts/                 # arzen.bat(창), run.bat(터미널), check.bat(점검), start_server.bat(엔진)
 ├─ tests/                   # 단위 테스트
 ├─ models/                  # (Git 제외) GGUF 모델 파일
 └─ tools/llama.cpp/         # (Git 제외) llama.cpp 실행 파일
 ```
 
-## 설치 (Windows, 인터넷 필요한 건 여기까지)
+## 설치
+
+어느 PC든 **[SETUP.md](SETUP.md)** 순서대로 설치한 뒤 `scripts\check.bat`으로 점검한다. 아래는 요약.
+
+### 요약 (Windows, 인터넷 필요한 건 여기까지)
 
 1. **Python 3.10 이상** 설치 확인: `python --version`
 2. **llama.cpp 다운로드**
