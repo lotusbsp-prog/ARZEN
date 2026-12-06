@@ -2,6 +2,8 @@
 
 실행: scripts\\arzen.bat  (또는 pythonw gui.pyw)
 - 엔진(llama-server)이 꺼져 있으면 자동으로 켜고, 창을 닫으면 같이 끈다.
+- 전역 단축키(기본 Ctrl+Alt+A)로 어디서든 창을 부르고, 다시 누르면 내린다. Esc도 내리기.
+- --minimized: 작업 표시줄에 내린 채로 시작 (Windows 시작 시 자동 실행용)
 - 화면 코드만 여기 있고, 실제 처리는 arzen/controller.py 가 백그라운드에서 한다.
 """
 from __future__ import annotations
@@ -19,14 +21,18 @@ from tkinter import messagebox, scrolledtext  # noqa: E402
 
 from arzen.config import load_settings  # noqa: E402
 from arzen.controller import ChatController  # noqa: E402
+from arzen.hotkey import HotkeyError, HotkeyListener, single_instance  # noqa: E402
 
 FONT = ("맑은 고딕", 11)
 BG, FG, SUB, USER, ACCENT = "#1e1f22", "#e6e6e6", "#9aa0a6", "#8ab4f8", "#3b82f6"
 
 
 class ArzenWindow:
-    def __init__(self, root: tk.Tk, controller: ChatController) -> None:
+    def __init__(self, root: tk.Tk, controller: ChatController,
+                 hotkey: str = "", minimized: bool = False) -> None:
         self.root = root
+        self.hotkey = None
+        self.minimized_start = minimized
         self.ctl = controller
         self.ready = False
         self.closing = False
@@ -72,6 +78,10 @@ class ArzenWindow:
 
         self.set_busy(True)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.bind("<Escape>", lambda e: self.root.iconify())
+        if minimized:
+            root.iconify()
+        self._start_hotkey(hotkey)
         self.append("아르젠을 시작하고 있어요. 처음에는 모델을 불러오느라 시간이 좀 걸려요.\n")
         self.ctl.start()
         self.root.after(50, self.poll)
@@ -91,10 +101,44 @@ class ArzenWindow:
             return
         self.ctl.submit(text)
 
+    # --- 전역 단축키 ---
+    def _start_hotkey(self, hotkey: str) -> None:
+        if not hotkey:
+            return
+        try:
+            listener = HotkeyListener(hotkey, lambda: self.ctl.events.put(("summon", None)))
+        except HotkeyError as e:
+            self.append(f"(단축키 설정 오류: {e})\n")
+            return
+        if listener.start():
+            self.hotkey = listener
+            self.append(f"({hotkey.upper()}: 어디서든 아르젠 부르기 / 다시 누르면 내리기)\n")
+        elif listener.error and sys.platform == "win32":
+            self.append(f"({listener.error})\n")
+
+    def toggle(self) -> None:
+        """창이 맨 앞에 있으면 내리고, 아니면 불러온다."""
+        focused = self.root.focus_get() is not None and self.root.state() == "normal"
+        if focused:
+            self.root.iconify()
+        else:
+            self.show()
+
+    def show(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(300, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
+        if self.ready and not self.closing:
+            self.entry.focus_set()
+
     def on_close(self) -> None:
         if self.closing:
             return
         self.closing = True
+        if self.hotkey:
+            self.hotkey.stop()
         self.set_busy(True)
         if not self.ready:  # 시작 도중이거나 시작 실패
             self.ctl.server.stop()
@@ -137,16 +181,15 @@ class ArzenWindow:
             self.append(f"[알림] {value}\n")
             self.status.config(text=f"알림: {value}")
             self.bring_to_front()
+        elif kind == "summon":
+            self.toggle()
         elif kind == "exit":
             self.on_close()
         elif kind == "closed":
             self.root.destroy()
 
     def bring_to_front(self) -> None:
-        self.root.deiconify()
-        self.root.lift()
-        self.root.attributes("-topmost", True)  # 잠깐 맨 위로 올렸다가 해제
-        self.root.after(1500, lambda: self.root.attributes("-topmost", False))
+        self.show()
         self.root.bell()
 
     def set_busy(self, busy: bool) -> None:
@@ -182,8 +225,16 @@ def main() -> None:
     except Exception:
         pass
     settings = load_settings(ROOT / "config.json")
+    if not single_instance():
+        root = tk.Tk()
+        root.withdraw()
+        key = settings.hotkey.upper() if settings.hotkey else "작업 표시줄"
+        messagebox.showinfo("ARZEN", f"아르젠이 이미 켜져 있어요.\n{key}(으)로 불러 주세요.")
+        root.destroy()
+        return
     root = tk.Tk()
-    ArzenWindow(root, ChatController(settings, ROOT))
+    ArzenWindow(root, ChatController(settings, ROOT),
+                hotkey=settings.hotkey, minimized="--minimized" in sys.argv)
     root.mainloop()
 
 

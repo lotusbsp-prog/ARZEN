@@ -44,6 +44,7 @@ ARZEN/
 │  ├─ shared.py             # 데이터 위치(여러 PC 공유), 동시 사용 경고
 │  ├─ controller.py         # 창용 백그라운드 처리·이벤트
 │  ├─ server.py             # llama-server 자동 실행·종료
+│  ├─ hotkey.py             # 전역 단축키(어디서든 부르기), 중복 실행 막기
 │  ├─ assistant.py          # 한 턴 처리 흐름 (승인 대기 → 분류 → 실행/대화)
 │  ├─ actions/              # ACTION ENGINE: 앱 별칭(apps.py), 실행(engine.py), 파일(files.py), 타이머(timers.py), 할 일(todos.py), 루틴(routines.py), OS 호출(system_ops.py)
 │  ├─ security/             # 승인 판정, 승인 대상 고정, 보호 프로세스
@@ -57,7 +58,7 @@ ARZEN/
 ├─ skills/                  # 아르젠이 만든 기능 파일들 + 승인 기록(registry.json)
 ├─ check.py                 # 설치 점검 (scripts\check.bat)
 ├─ SETUP.md                 # 새 PC 설치 안내
-├─ scripts/                 # arzen.bat(창), run.bat(터미널), check.bat(점검), start_server.bat(엔진)
+├─ scripts/                 # arzen.bat(창), run.bat(터미널), check.bat(점검), start_server.bat(엔진), startup_on/off.bat(자동 실행)
 ├─ tests/                   # 단위 테스트
 ├─ models/                  # (Git 제외) GGUF 모델 파일
 └─ tools/llama.cpp/         # (Git 제외) llama.cpp 실행 파일
@@ -85,6 +86,11 @@ ARZEN/
 ### 창으로 실행 (추천)
 `scripts\arzen.bat` 더블클릭. 엔진이 꺼져 있으면 자동으로 켜고, 창을 닫으면 대화를 기억으로 정리한 뒤 엔진도 끈다.
 오류가 나면 `data\gui-error.log`, 엔진 로그는 `data\llama-server.log`.
+
+- **어디서든 부르기**: `Ctrl+Alt+A` → 창이 맨 앞으로, 다시 누르면 내려감. `Esc`도 내리기.
+  단축키는 config.json의 `"hotkey"`로 바꿈 (예: `"ctrl+shift+space"`, 빈 문자열이면 끔).
+- **Windows 시작 시 자동 실행**: `scripts\startup_on.bat` (작업 표시줄에 내린 채로 시작), 끄기는 `startup_off.bat`.
+- 이미 켜져 있을 때 또 실행하면 새 창을 띄우지 않고 안내만 한다.
 
 ### 터미널로 실행
 
