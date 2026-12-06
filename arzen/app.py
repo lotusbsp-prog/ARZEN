@@ -8,7 +8,7 @@ from typing import Callable
 from .actions import ActionEngine, OpsError, default_ops
 from .actions.apps import AppRegistry
 from .skills import SkillManager
-from .assistant import Assistant, Writer
+from .assistant import Assistant, Writer, is_recall_question
 from .chat import Conversation
 from .config import Settings
 from .core import Planner
@@ -97,6 +97,7 @@ def build_session(
             store, backend,
             summary_count=settings.memory_summary_count,
             context_max_chars=settings.memory_context_max_chars,
+            skip_question=is_recall_question,
         )
         if store.pending_sessions():
             notify("(지난 대화를 정리하는 중...)")
@@ -137,7 +138,6 @@ def build_session(
     memory_search = None
     if memory:
         # 지금 대화는 이미 문맥에 있으니 검색에서 뺀다
-        from .assistant import is_recall_question
         memory_search = lambda q: memory.store.search(  # noqa: E731
             q, exclude_session=memory.session_id, skip_question=is_recall_question)
     assistant = Assistant(conv, planner, engine, write=write, debug=settings.debug,

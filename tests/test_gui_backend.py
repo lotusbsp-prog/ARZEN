@@ -201,7 +201,7 @@ class MemoryAcrossThreadsTest(unittest.TestCase):
                 return True
 
             def stream_chat(self, messages):
-                yield "- 요약" if "장기 기억" in messages[0].content else "답변"
+                yield "- 사용자가 안녕이라고 인사했다" if "장기 기억" in messages[0].content else "답변"
 
         with tempfile.TemporaryDirectory() as tmp:
             settings = Settings(planner_enabled=False, memory_db="data/arzen.db")
@@ -214,7 +214,7 @@ class MemoryAcrossThreadsTest(unittest.TestCase):
             self.assertNotIn("[오류]", texts)
             self.assertNotIn("SQLite", texts)
             store = ctl.session.memory.store
-            self.assertEqual([s.summary for s in store.recent_summaries()], ["- 요약"])
+            self.assertEqual([s.summary for s in store.recent_summaries()], ["- 사용자가 안녕이라고 인사했다"])
             store.close()
 
 

@@ -99,7 +99,7 @@ class ManagerTest(unittest.TestCase):
         backend = ScriptedBackend()
         mgr = MemoryManager(self.store, backend)
         mgr.begin()
-        mgr.record("user", "질문")
+        mgr.record("user", "요즘 막걸리를 만들고 있어")
         mgr.record("assistant", "답")
         # finish() 없이 종료 (비정상 종료 가정)
         mgr2 = MemoryManager(self.store, backend)
@@ -136,3 +136,52 @@ class ManagerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SummaryCleanTest(unittest.TestCase):
+    """세션 12 사례: 근거 없는 요약·추측 요약이 저장되지 않아야 한다."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = MemoryStore(Path(self.tmp.name) / "arzen.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def test_clean_summary_rules(self):
+        from arzen.memory.manager import clean_summary
+        transcript = "사용자: 메모장 켜줘\n아르젠: 메모장을 실행했어요."
+        raw = ("- 사용자가 메모장에서 something을 쓴 적이 있다\n"
+               "- 사용자가 스키에 대해 이야기했을 수 있다\n"
+               "- 사용자가 메모장을 실행했다\n"
+               "- 用户 메모장")
+        self.assertEqual(clean_summary(raw, transcript), "- 사용자가 메모장을 실행했다")
+        self.assertEqual(clean_summary("없음", transcript), NO_MEMORY)
+        self.assertEqual(clean_summary("- 사용자가 스키를 탔다", transcript), NO_MEMORY)
+
+    def test_recall_exchange_excluded(self):
+        from arzen.assistant import is_recall_question
+        backend = ScriptedBackend(summary="- 사용자가 스키에 대해 이야기했다")
+        mgr = MemoryManager(self.store, backend, skip_question=is_recall_question)
+        mgr.begin()
+        mgr.record("user", "내가 스키 얘기 했었나?")
+        mgr.record("assistant", "스키 얘기는 기억에 없어요.")
+        mgr.finish()
+        self.assertEqual(backend.calls, [])          # 요약할 재료가 없어 모델 호출 안 함
+        self.assertEqual(self.store.recent_summaries(), [])
+
+    def test_recall_removed_from_transcript(self):
+        from arzen.assistant import is_recall_question
+        backend = ScriptedBackend(summary="- 사용자는 막걸리를 만들고 있다\n- 사용자가 스키 이야기를 했다")
+        mgr = MemoryManager(self.store, backend, skip_question=is_recall_question)
+        mgr.begin()
+        mgr.record("user", "스키 얘기 했었나?")
+        mgr.record("assistant", "스키 이야기는 없었어요.")
+        mgr.record("user", "요즘 막걸리를 만들고 있어")
+        mgr.record("assistant", "좋네요.")
+        mgr.finish()
+        sent = backend.calls[0][1].content
+        self.assertNotIn("스키", sent)
+        self.assertEqual([x.summary for x in self.store.recent_summaries()],
+                         ["- 사용자는 막걸리를 만들고 있다"])

@@ -1,8 +1,11 @@
 """세션 기억 관리: 대화 저장, 종료 시 요약, 시작 시 요약 불러오기."""
 from __future__ import annotations
 
+import re
+
 from ..llm import LLMBackend, Message
-from .store import NO_MEMORY, MemoryStore, StoredMessage
+from ..llm.lang_filter import has_foreign
+from .store import NO_MEMORY, MemoryStore, StoredMessage, search_terms
 
 SUMMARY_PROMPT = f"""너는 대화 기록을 요약해서 AI 비서의 장기 기억으로 저장하는 역할이다.
 아래 대화에서 다음 대화 때 참고할 가치가 있는 내용만 한국어로 요약한다.
@@ -17,6 +20,65 @@ SUMMARY_PROMPT = f"""너는 대화 기록을 요약해서 AI 비서의 장기 �
 - 기억할 내용이 없으면 '{NO_MEMORY}' 한 단어만 쓴다."""
 
 ROLE_NAMES = {"user": "사용자", "assistant": "아르젠"}
+
+# 추측 표현: 요약은 확인된 사실만 남긴다
+_SPECULATION = re.compile(r"수\s*있(다|음|었다)|것\s*같|아마|추정|가능성|듯하|듯이|모르겠")
+GROUNDING_RATIO = 0.5  # 요약 한 줄의 핵심 단어 중 이 비율 이상이 실제 대화에 있어야 남긴다
+MAX_SUMMARY_LINES = 5
+
+
+# 요약 문장마다 거의 항상 들어가는 말 — 근거 판단에서 뺀다
+_GENERIC_TERMS = {"사용자", "아르젠", "있다", "없다", "했다", "한다", "적이", "대해"}
+_LATIN = re.compile(r"[a-z0-9]+")
+
+
+def _grounded(term: str, source: str) -> bool:
+    """단어가 대화에 나왔는지. 활용형 차이(실행했다/실행했어요)는 앞 두 글자로 본다."""
+    if term in source:
+        return True
+    return len(term) >= 3 and not _LATIN.fullmatch(term) and term[:2] in source
+
+
+def drop_recall_exchanges(messages: list[StoredMessage], skip_question) -> list[StoredMessage]:
+    """기억을 묻는 질문과 바로 다음 답변을 뺀다 (물어본 것은 그 일이 있었다는 근거가 아님)."""
+    if not skip_question:
+        return messages
+    out: list[StoredMessage] = []
+    skip_next = False
+    for m in messages:
+        if skip_next and m.role == "assistant":
+            skip_next = False
+            continue
+        skip_next = False
+        if m.role == "user" and skip_question(m.content):
+            skip_next = True
+            continue
+        out.append(m)
+    return out
+
+
+def clean_summary(raw: str, transcript: str) -> str:
+    """모델이 쓴 요약에서 추측·외국어·대화에 근거 없는 줄을 버린다. 남는 게 없으면 '없음'."""
+    if raw.strip() == NO_MEMORY:
+        return NO_MEMORY
+    source = transcript.lower()
+    kept: list[str] = []
+    for line in raw.splitlines():
+        text = line.strip().lstrip("-•*·0123456789.) ").strip()
+        if not text or text == NO_MEMORY:
+            continue
+        if _SPECULATION.search(text) or has_foreign(text):
+            continue
+        terms = [t for t in search_terms(text) if t not in _GENERIC_TERMS]
+        if not terms:
+            continue
+        # 대화에 없는 영어 단어가 끼어 있으면 지어낸 내용 (예: 'something을 썼다')
+        if any(_LATIN.fullmatch(t) and t not in source for t in terms):
+            continue
+        found = sum(1 for t in terms if _grounded(t, source))
+        if found / len(terms) >= GROUNDING_RATIO:
+            kept.append(f"- {text}")
+    return "\n".join(kept[:MAX_SUMMARY_LINES]) or NO_MEMORY
 
 
 def format_transcript(messages: list[StoredMessage], max_chars: int) -> str:
@@ -36,8 +98,10 @@ class MemoryManager:
         summary_count: int = 5,
         context_max_chars: int = 1500,
         transcript_max_chars: int = 4000,
+        skip_question=None,
     ) -> None:
         self.store = store
+        self.skip_question = skip_question  # 기억 질문 판별 함수 (요약 재료에서 제외)
         self.backend = backend
         self.summary_count = summary_count
         self.context_max_chars = context_max_chars
@@ -88,10 +152,11 @@ class MemoryManager:
 
     # --- 내부 ---
     def _summarize(self, session_id: int) -> str:
-        transcript = format_transcript(
-            self.store.messages(session_id), self.transcript_max_chars
-        )
+        messages = drop_recall_exchanges(self.store.messages(session_id), self.skip_question)
+        if not messages:
+            return NO_MEMORY
+        transcript = format_transcript(messages, self.transcript_max_chars)
         result = self.backend.chat(
             [Message("system", SUMMARY_PROMPT), Message("user", transcript)]
         ).strip()
-        return result or NO_MEMORY
+        return clean_summary(result, transcript)
