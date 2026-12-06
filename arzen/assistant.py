@@ -72,6 +72,10 @@ class Assistant:
                     self._recall(text, " ".join(a.args["query"] for a in searches))
                     return
                 plan.actions = [a for a in plan.actions if a.tool != "memory.search"]
+                if self.engine and plan.actions and all(a.tool == "clipboard.read" for a in plan.actions):
+                    self._with_clipboard(text)
+                    return
+                self._fill_clipboard_text(plan)
                 self._handle_action(text, plan)
                 return
 
@@ -91,6 +95,30 @@ class Assistant:
         else:
             context = "[참고: 예전 대화 기록에서 관련 내용을 찾지 못했다. 지어내지 말고 기억나지 않는다고 말한다]"
         self._chat(text, context)
+
+    def _with_clipboard(self, text: str) -> None:
+        """복사한 글을 참고 자료로 붙여서 대화로 답한다 (요약·번역·설명)."""
+        try:
+            clip = self.engine.read_clipboard()
+        except OpsError as e:
+            self.write(f"아르젠> {e}")
+            self.conv.add_exchange(text, f"[클립보드] {e}")
+            return
+        context = ("[참고: 사용자가 복사해 둔 글(클립보드). 사용자의 요청대로 이 글을 요약·번역·설명한다. "
+                   "글에 없는 내용은 지어내지 않는다]\n" + clip)
+        self._chat(text, context)
+
+    def _fill_clipboard_text(self, plan) -> None:
+        """'방금 답변 복사해줘': 복사할 글이 비어 있으면 아르젠의 직전 답변을 넣는다."""
+        for a in plan.actions:
+            if a.tool == "clipboard.write" and not (a.args.get("text") or "").strip():
+                a.args["text"] = self._last_reply()
+
+    def _last_reply(self) -> str:
+        for m in reversed(self.conv.history):
+            if m.role == "assistant" and not m.content.startswith("["):
+                return m.content.strip()
+        return ""
 
     # --- 내부 ---
     def _handle_pending(self, text: str) -> bool:

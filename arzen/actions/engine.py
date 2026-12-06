@@ -25,6 +25,7 @@ RESOLVED_TOOLS = {"file.open", "file.move", "file.delete", "todo.delete", "skill
                   "routine.delete", "memory.forget"}
 FORGET_LIMIT = 30  # 한 번에 지울 수 있는 기억 수
 MAX_PLAN_ACTIONS = 15  # 루틴을 펼친 뒤 한 번에 실행할 최대 작업 수
+CLIPBOARD_MAX_CHARS = 3000  # 엔진 문맥(8192토큰)을 넘지 않게
 
 WEEKDAYS = "월화수목금토일"
 _SAFE_IMAGE = re.compile(r"^[A-Za-z0-9 ._\-]{1,60}$")
@@ -152,6 +153,8 @@ class ActionEngine:
             "timer.list": lambda a: self.timers.list(),
             "timer.cancel": lambda a: self.timers.cancel(a.get("id")),
             "system.time": self._time,
+            "clipboard.read": self._clipboard_read,
+            "clipboard.write": self._clipboard_write,
             "file.list": lambda a: self.files.list_folder(a["folder"]),
             "file.search": lambda a: self.files.search(a["query"], a.get("folder")),
         }.get(action.tool)
@@ -327,6 +330,29 @@ class ActionEngine:
         if not apps:
             return f"알려진 앱은 실행 중이 아니에요. (전체 프로세스 {total}종)"
         return f"실행 중인 앱: {', '.join(apps)} (전체 프로세스 {total}종)"
+
+    # --- 클립보드 ---
+    def read_clipboard(self) -> str:
+        """클립보드 글 (앞뒤 공백 제거, 너무 길면 자름). 비어 있으면 OpsError."""
+        text = self.ops.get_clipboard().strip()
+        if not text:
+            raise OpsError("클립보드에 복사된 글이 없어요. (그림이나 파일은 아직 못 읽어요)")
+        if len(text) > CLIPBOARD_MAX_CHARS:
+            text = text[:CLIPBOARD_MAX_CHARS] + f"\n…(너무 길어서 앞 {CLIPBOARD_MAX_CHARS}자만 읽었어요)"
+        return text
+
+    def _clipboard_read(self, args: dict[str, str]) -> str:
+        text = self.read_clipboard()
+        preview = text if len(text) <= 300 else text[:300] + "…"
+        return f"복사된 글 ({len(text)}자):\n{preview}"
+
+    def _clipboard_write(self, args: dict[str, str]) -> str:
+        text = (args.get("text") or "").strip()
+        if not text:
+            raise OpsError("복사할 글이 없어요.")
+        self.ops.set_clipboard(text)
+        preview = text if len(text) <= 40 else text[:40] + "…"
+        return f"클립보드에 복사했어요: {preview}"
 
     def _time(self, args: dict[str, str]) -> str:
         now = datetime.now(KST)

@@ -85,6 +85,13 @@ class SystemOps(ABC):
     def beep(self) -> None:
         """알림 소리."""
 
+    def get_clipboard(self) -> str:
+        """클립보드의 글자. 글자가 아니면(그림 등) 빈 문자열."""
+        raise OpsError("이 환경은 클립보드를 지원하지 않아요.")
+
+    def set_clipboard(self, text: str) -> None:
+        raise OpsError("이 환경은 클립보드를 지원하지 않아요.")
+
 
 class WindowsOps(SystemOps):
     _NO_WINDOW = 0x08000000                  # CREATE_NO_WINDOW
@@ -183,6 +190,71 @@ class WindowsOps(SystemOps):
             winsound.MessageBeep(winsound.MB_ICONASTERISK)
         except Exception:
             pass
+
+    # --- 클립보드 (ctypes, 유니코드 글자만) ---
+    _CF_UNICODETEXT = 13
+
+    @staticmethod
+    def _clip_api():
+        import ctypes
+        from ctypes import wintypes
+        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.GetClipboardData.restype = wintypes.HANDLE
+        user32.GetClipboardData.argtypes = [wintypes.UINT]
+        user32.SetClipboardData.restype = wintypes.HANDLE
+        user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        return ctypes, user32, kernel32
+
+    def _open_clipboard(self, user32) -> None:
+        import time
+        for _ in range(10):  # 다른 프로그램이 잠깐 잡고 있을 수 있다
+            if user32.OpenClipboard(None):
+                return
+            time.sleep(0.05)
+        raise OpsError("클립보드를 열 수 없어요. 잠시 뒤 다시 시도해 주세요.")
+
+    def get_clipboard(self) -> str:
+        ctypes, user32, kernel32 = self._clip_api()
+        self._open_clipboard(user32)
+        try:
+            handle = user32.GetClipboardData(self._CF_UNICODETEXT)
+            if not handle:
+                return ""
+            ptr = kernel32.GlobalLock(handle)
+            if not ptr:
+                return ""
+            try:
+                return ctypes.wstring_at(ptr)
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+
+    def set_clipboard(self, text: str) -> None:
+        ctypes, user32, kernel32 = self._clip_api()
+        data = ctypes.create_unicode_buffer(text)
+        size = ctypes.sizeof(data)
+        handle = kernel32.GlobalAlloc(0x0002, size)  # GMEM_MOVEABLE
+        if not handle:
+            raise OpsError("클립보드용 메모리를 잡지 못했어요.")
+        ptr = kernel32.GlobalLock(handle)
+        ctypes.memmove(ptr, data, size)
+        kernel32.GlobalUnlock(handle)
+        self._open_clipboard(user32)
+        try:
+            user32.EmptyClipboard()
+            if not user32.SetClipboardData(self._CF_UNICODETEXT, handle):
+                kernel32.GlobalFree(handle)
+                raise OpsError("클립보드에 넣지 못했어요.")
+        finally:
+            user32.CloseClipboard()
 
     def trash(self, paths: list[Path]) -> None:
         env = dict(os.environ, ARZEN_TARGETS="\n".join(str(p) for p in paths))
