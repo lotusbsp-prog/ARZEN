@@ -22,8 +22,12 @@ _RECALL = re.compile(
 )
 
 
+_FORGET = re.compile(r"지워|지우|삭제|잊어|잊어버려|없애")
+
+
 def is_recall_question(text: str) -> bool:
-    return bool(_RECALL.search(text))
+    # "저번에 스키 얘기한 거 지워"처럼 지우라는 요청은 기억 찾기가 아니라 분류기로 보낸다
+    return bool(_RECALL.search(text)) and not _FORGET.search(text)
 
 
 class Assistant:

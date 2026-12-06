@@ -151,3 +151,61 @@ class SkipRecallQuestionsTest(unittest.TestCase):
         hits = s.search("스키", skip_question=is_recall_question)
         self.assertEqual([h.text for h in hits], ["스키장 가고 싶다"])
         self.assertEqual(s.search("메모장", skip_question=is_recall_question), [])
+
+
+class ForgetTest(unittest.TestCase):
+    def make(self):
+        from arzen.actions import ActionEngine
+        from arzen.memory import MemoryManager
+        from tests.test_actions import FakeOps
+
+        store = filled_store()
+        old = store.start_session()
+        store.add_message(old, "user", "스키 얘기 했었나?")
+        store.add_message(old, "assistant", "스키에 대해 이야기했을 수 있어요.")
+        store.end_session(old, "- 사용자가 스키에 대해 이야기했을 수 있다")
+        mgr = MemoryManager(store, RecordingBackend())
+        mgr.begin()
+        store.add_message(mgr.session_id, "user", "지금 스키 얘기 중")  # 현재 대화는 지우면 안 됨
+        engine = ActionEngine(FakeOps(), memory=mgr)
+        out = []
+        planner = ScriptedPlanner({
+            "스키 기억 지워": plan_of(("memory.forget", {"query": "스키"})),
+            "없는거 지워": plan_of(("memory.forget", {"query": "에베레스트"})),
+        })
+        a = Assistant(Conversation(RecordingBackend(), "s"), planner, engine,
+                      write=lambda *x, **k: out.append("".join(map(str, x))),
+                      memory_search=lambda q: store.search(q, exclude_session=mgr.session_id))
+        return a, store, mgr, out
+
+    def test_forget_flow(self):
+        a, store, mgr, out = self.make()
+        a.handle("스키 기억 지워")
+        self.assertIsNotNone(a.pending)                   # 승인 필요
+        self.assertIn("스키에 대해 이야기했을 수 있다", out[-1])  # 지울 목록 표시
+        self.assertNotIn("지금 스키 얘기 중", out[-1])       # 현재 대화 제외
+        a.handle("응")
+        self.assertIn("대화 2건 삭제, 요약 1건 비움", out[-1])
+        self.assertEqual(store.search("스키", exclude_session=mgr.session_id), [])
+        self.assertEqual(store.message_count(mgr.session_id), 1)  # 현재 대화 그대로
+        self.assertTrue(store.search("막걸리"))                  # 다른 기억 그대로
+
+    def test_nothing_to_forget(self):
+        a, _, _, out = self.make()
+        a.handle("없는거 지워")
+        self.assertIsNone(a.pending)
+        self.assertIn("기억이 없어요", out[-1])
+
+    def test_targets_changed_after_request(self):
+        a, store, _, out = self.make()
+        a.handle("스키 기억 지워")
+        s = store.start_session()
+        store.add_message(s, "user", "스키 타러 가자")  # 승인 대기 중 새 기억이 생김
+        a.handle("응")
+        self.assertIn("대상이 바뀌어서", out[-1])
+        self.assertTrue(store.search("스키"))
+
+    def test_forget_request_not_treated_as_recall(self):
+        from arzen.assistant import is_recall_question
+        self.assertFalse(is_recall_question("저번에 스키 얘기한 거 지워"))
+        self.assertTrue(is_recall_question("저번에 스키 얘기한 거 뭐였지"))

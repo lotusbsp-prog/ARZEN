@@ -125,7 +125,7 @@ def build_session(
             engine = ActionEngine(ops, log_path=paths.actions_log,
                                   apps=apps, on_alert=alert,
                                   todo_path=paths.todos, skills=skills,
-                                  routine_path=paths.routines)
+                                  routine_path=paths.routines, memory=memory)
             for w in (engine.todos.load_warning, engine.routines.load_warning):
                 if w:
                     notify(f"[경고] {w}")

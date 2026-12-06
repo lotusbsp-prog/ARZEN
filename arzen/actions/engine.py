@@ -22,7 +22,8 @@ from .todos import TodoStore
 
 # 승인 전에 실제 대상을 확정해야 하는 작업
 RESOLVED_TOOLS = {"file.open", "file.move", "file.delete", "todo.delete", "skill.run", "skill.delete",
-                  "routine.delete"}
+                  "routine.delete", "memory.forget"}
+FORGET_LIMIT = 30  # 한 번에 지울 수 있는 기억 수
 MAX_PLAN_ACTIONS = 15  # 루틴을 펼친 뒤 한 번에 실행할 최대 작업 수
 
 WEEKDAYS = "월화수목금토일"
@@ -56,6 +57,7 @@ class ActionEngine:
         todo_path: str | Path | None = None,
         skills=None,
         routine_path: str | Path | None = None,
+        memory=None,
     ) -> None:
         self.ops = ops
         self.apps = apps or AppRegistry()
@@ -68,6 +70,7 @@ class ActionEngine:
         self.todos = TodoStore(todo_path)
         self.skills = skills  # SkillManager (None이면 스킬 기능 꺼짐)
         self.routines = RoutineStore(routine_path)
+        self.memory = memory  # MemoryManager (기억 지우기용, None이면 꺼짐)
 
     # --- 진입점 ---
     def prepare(self, plan: Plan) -> None:
@@ -130,7 +133,8 @@ class ActionEngine:
                        "todo.delete": lambda r: self.todos.delete(r["ids"]),
                        "skill.run": lambda r: self._skill_run(action, r),
                        "skill.delete": lambda r: self._skills().delete(action.args["name"]),
-                       "routine.delete": lambda r: self.routines.delete(action.args["name"])}[action.tool]
+                       "routine.delete": lambda r: self.routines.delete(action.args["name"]),
+                       "memory.forget": self._forget}[action.tool]
             return handler(resolved)
         handler = {
             "app.launch": self._launch,
@@ -154,6 +158,11 @@ class ActionEngine:
         if handler is None:
             raise OpsError(f"구현되지 않은 작업: {action.tool}")
         return handler(action.args)
+
+    # --- 기억 ---
+    def _forget(self, r: dict) -> str:
+        removed, cleared = self.memory.store.forget(r["messages"], r["summaries"])
+        return f"기억을 지웠어요. (대화 {removed}건 삭제, 요약 {cleared}건 비움)"
 
     # --- 스킬 ---
     def _skills(self):
@@ -201,6 +210,15 @@ class ActionEngine:
     # --- 파일 작업 ---
     def _resolve(self, action: Action) -> dict:
         a = action.args
+        if action.tool == "memory.forget":
+            if self.memory is None:
+                raise OpsError("기억 기능이 꺼져 있어요.")
+            hits = self.memory.store.search(a["query"], limit=FORGET_LIMIT, exclude_session=self.memory.session_id)
+            if not hits:
+                raise OpsError(f"'{a['query']}'에 해당하는 기억이 없어요.")
+            return {"files": [f"({h.date} {h.kind}) {h.text[:60]}".replace("\n", " / ") for h in hits],
+                    "messages": sorted(h.ref[1] for h in hits if h.ref[0] == "message"),
+                    "summaries": sorted(h.ref[1] for h in hits if h.ref[0] == "summary")}
         if action.tool == "routine.delete":
             steps = self.routines.describe(a["name"])
             return {"files": [f"{a['name']}: " + " → ".join(steps)], "steps": steps}

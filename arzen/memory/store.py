@@ -50,6 +50,7 @@ class SearchHit:
     kind: str      # "요약" 또는 "사용자"/"아르젠"
     text: str
     score: int
+    ref: tuple[str, int] = ("", 0)  # ("message", 메시지 id) 또는 ("summary", 세션 id) — 지우기용
 
 
 # 검색어 끝에 붙는 조사·어미 (막걸리를 → 막걸리)
@@ -184,12 +185,28 @@ class MemoryStore:
             if mid in skipped:
                 continue
             score = sum(content.lower().count(t) for t in terms)
-            hits.append((score, mid, SearchHit(created[:10], names.get(role, role), content[:200], score)))
+            hits.append((score, mid, SearchHit(created[:10], names.get(role, role), content[:200], score,
+                                               ("message", mid))))
         for started, summary, sid in sum_rows:
             score = sum(summary.lower().count(t) for t in terms) + 1  # 요약은 정리된 정보라 약간 우선
-            hits.append((score, sid * 10**6, SearchHit(started[:10], "요약", summary[:300], score)))
+            hits.append((score, sid * 10**6, SearchHit(started[:10], "요약", summary[:300], score,
+                                                       ("summary", sid))))
         hits.sort(key=lambda h: (h[0], h[1]), reverse=True)
         return [h[2] for h in hits[:limit]]
+
+    def forget(self, message_ids: list[int], summary_session_ids: list[int]) -> tuple[int, int]:
+        """대화 메시지를 지우고, 세션 요약은 '없음'으로 바꾼다. (지운 메시지 수, 비운 요약 수)"""
+        with self._lock:
+            removed = cleared = 0
+            for mid in message_ids:
+                cur = self._conn.execute("DELETE FROM messages WHERE id = ?", (mid,))
+                removed += cur.rowcount
+            for sid in summary_session_ids:
+                cur = self._conn.execute(
+                    "UPDATE sessions SET summary = ? WHERE id = ? AND summary IS NOT NULL", (NO_MEMORY, sid))
+                cleared += cur.rowcount
+            self._conn.commit()
+        return removed, cleared
 
     def message_count(self, session_id: int) -> int:
         _, rows = self._exec("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,))

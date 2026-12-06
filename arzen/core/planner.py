@@ -132,6 +132,8 @@ _ROUTINE_EXAMPLES = (
 _MEMORY_EXAMPLES = (
     '사용자: 저번에 내가 막걸리 얘기한 거 뭐였지? → {"type": "action", "actions": '
     '[{"tool": "memory.search", "args": {"query": "막걸리"}}]}\n'
+    '사용자: 스키 얘기한 기억 지워 → {"type": "action", "actions": '
+    '[{"tool": "memory.forget", "args": {"query": "스키"}}]}\n'
 )
 
 

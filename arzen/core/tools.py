@@ -60,6 +60,8 @@ TOOLS: dict[str, ToolSpec] = {
                  {}, {"id": "취소할 번호, 생략하면 전부"}, risk=Risk.LIGHT),
         ToolSpec("memory.search", "기억 찾기", "예전 대화에서 사용자가 말한 내용을 찾는다",
                  {"query": "찾을 핵심 단어 (예: 막걸리, 과제 마감)"}),
+        ToolSpec("memory.forget", "기억 지우기", "예전 대화 기억에서 특정 내용을 지운다",
+                 {"query": "지울 내용의 핵심 단어"}, risk=Risk.CHANGE),
         ToolSpec("routine.save", "루틴 저장", "여러 작업을 이름 하나로 묶어 저장한다",
                  {"name": "루틴 이름", "request": "루틴이 할 작업들을 한 문장으로"}, risk=Risk.LIGHT),
         ToolSpec("routine.run", "루틴 실행", "저장한 루틴을 실행한다", {"name": "루틴 이름"}, risk=Risk.LIGHT),
@@ -96,7 +98,7 @@ TOOLS: dict[str, ToolSpec] = {
 
 
 SKILL_TOOLS = {"skill.create", "skill.run", "skill.list", "skill.fix", "skill.delete"}
-MEMORY_TOOLS = {"memory.search"}
+MEMORY_TOOLS = {"memory.search", "memory.forget"}
 ROUTINE_TOOLS = {"routine.save", "routine.run", "routine.list", "routine.delete"}
 
 
