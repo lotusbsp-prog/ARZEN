@@ -11,6 +11,7 @@
 - ("alert", str)     : 타이머 알림 (창을 앞으로 가져옴)
 - ("exit", None)     : 사용자가 "아르젠 꺼줘"라고 함 → 화면이 종료 절차 시작
 - ("closed", None)   : 종료 처리 완료 → 창 닫기
+- ("engine", str)    : 엔진 상태 "on" / "off" / "starting" / "external"(따로 켜 둔 엔진, 자동으로 안 끔)
 
 엔진 절약 (engine_on_demand / engine_idle_minutes):
 - 필요할 때 켜기: 시작할 때 엔진을 띄우지 않고, 첫 메시지에서 켠다.
@@ -26,7 +27,7 @@ from typing import Callable
 
 from .app import Session, build_session, make_backend
 from .config import Settings
-from .power import power_status, power_warning
+from .power import power_short, power_status, power_warning
 from .server import LlamaServerManager, ServerError
 
 
@@ -39,6 +40,7 @@ class ChatController:
         server: LlamaServerManager | None = None,
         backend=None,
         power_check=lambda: power_warning(power_status()),
+        power_label=lambda: power_short(power_status()),
         on_demand: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -52,6 +54,7 @@ class ChatController:
         )
         self._session_factory = session_factory
         self._power_check = power_check
+        self._power_label = power_label
         self.session: Session | None = None
         self._lock = threading.Lock()  # 한 번에 한 요청만 처리
         self.on_demand = settings.engine_on_demand if on_demand is None else on_demand
@@ -80,12 +83,14 @@ class ChatController:
         lazy = self.on_demand and self.settings.auto_start_server
         self._deferred = lazy
         try:
-            if lazy:
-                pass  # 엔진은 첫 메시지에서
+            if lazy:  # 엔진은 첫 메시지에서 (따로 켜 둔 엔진이 있으면 그걸 씀)
+                self._emit("engine", "external" if self.backend.health_check() else "off")
             elif self.settings.auto_start_server:
-                self.server.ensure_running(self.backend, on_status=lambda s: self._emit("status", s))
+                self._start_engine()
             elif not self.backend.health_check():
                 raise ServerError("엔진(llama-server)이 꺼져 있어요. scripts\\start_server.bat 을 먼저 실행하세요.")
+            else:
+                self._emit("engine", "on")
             self._emit("status", "기억 불러오는 중...")
             extra = {"defer_summary": True} if lazy else {}
             self.session = self._session_factory(
@@ -99,11 +104,13 @@ class ChatController:
             self._emit("fatal", str(e))
             return
         warning = self._power_check()
-        ready = "대기 중 · 엔진은 말 걸면 켜져요" if lazy else "준비 완료"
-        self._emit("status", f"{ready} · {warning}" if warning else ready)
+        self._emit("status", self._ready_text())
         self._emit("ready", None)
         if warning:
             self._emit("text", f"[안내] {warning}\n")
+        if self.idle_seconds and self.settings.auto_start_server and self.backend.health_check() \
+                and getattr(self.server, "process", None) is None:
+            self._emit("text", "(따로 켜 둔 엔진을 쓰고 있어요. 이 엔진은 안 써도 자동으로 끄지 않아요.)\n")
         self.last_used = self._clock()
         if self.idle_seconds and self.settings.auto_start_server:
             self._spawn(self._idle_watch)
@@ -133,7 +140,7 @@ class ChatController:
         started = False
         if not self.backend.health_check():
             self._emit("text", "(엔진을 켜는 중이에요. 잠시만 기다려 주세요...)\n")
-            self.server.ensure_running(self.backend, on_status=status)
+            self._start_engine()
             started = True
         if self._deferred:  # 엔진 없이 시작해서 미뤄 둔 지난 대화 정리
             self.session.catch_up(notify=status)
@@ -141,7 +148,24 @@ class ChatController:
         if started:
             if self.settings.warmup:
                 self.session.warmup(notify=status)
-            self._emit("status", "준비 완료")
+            self._emit("status", self._ready_text())
+
+    def _start_engine(self) -> None:
+        self._emit("engine", "starting")
+        try:
+            started = self.server.ensure_running(self.backend, on_status=lambda s: self._emit("status", s))
+        except Exception:
+            self._emit("engine", "off")
+            raise
+        self._emit("engine", "on" if started else "external")
+
+    def _ready_text(self) -> str:
+        """상태 표시줄 문구: 짧게. 자세한 안내는 대화창에 한 번만."""
+        parts = ["준비 완료" if self.backend.health_check() else "대기 중 (말 걸면 엔진을 켜요)"]
+        label = self._power_label()
+        if label:
+            parts.append(label)
+        return " · ".join(parts)
 
     def check_idle(self) -> bool:
         """오래 안 썼으면 대화를 정리하고 엔진을 끈다. 껐으면 True."""
@@ -159,9 +183,10 @@ class ChatController:
             self._emit("status", "쉬는 중: 대화 정리하는 중...")
             self.session.rest(notify=lambda s: self._emit("status", s))
             self.server.stop()
+            self._emit("engine", "off")
             minutes = self.idle_seconds // 60
             self._emit("text", f"({minutes}분 동안 안 써서 엔진을 껐어요. 말 걸면 다시 켜져요.)\n")
-            self._emit("status", "대기 중 · 엔진은 말 걸면 켜져요")
+            self._emit("status", self._ready_text())
             return True
         finally:
             self._lock.release()

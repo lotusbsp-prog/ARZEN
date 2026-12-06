@@ -26,6 +26,12 @@ from arzen.hotkey import HotkeyError, HotkeyListener, single_instance  # noqa: E
 
 FONT = ("맑은 고딕", 11)
 BG, FG, SUB, USER, ACCENT = "#1e1f22", "#e6e6e6", "#9aa0a6", "#8ab4f8", "#3b82f6"
+ENGINE_LABELS = {
+    "on": ("● 엔진 켜짐", "#4ade80"),
+    "starting": ("◐ 엔진 켜는 중", "#facc15"),
+    "off": ("○ 엔진 꺼짐", SUB),
+    "external": ("● 엔진 켜짐 (외부)", "#4ade80"),
+}
 
 
 class ArzenWindow:
@@ -63,8 +69,12 @@ class ArzenWindow:
 
         bottom = tk.Frame(root, bg=BG)
         bottom.pack(fill="x", side="bottom")
-        self.status = tk.Label(bottom, text="시작하는 중...", font=(FONT[0], 9), bg=BG, fg=SUB, anchor="w")
-        self.status.pack(fill="x", side="bottom", padx=12, pady=(0, 6))
+        status_row = tk.Frame(bottom, bg=BG)
+        status_row.pack(fill="x", side="bottom", padx=12, pady=(0, 6))
+        self.engine = tk.Label(status_row, text="", font=(FONT[0], 9), bg=BG, fg=SUB, anchor="e")
+        self.engine.pack(side="right")
+        self.status = tk.Label(status_row, text="시작하는 중...", font=(FONT[0], 9), bg=BG, fg=SUB, anchor="w")
+        self.status.pack(side="left", fill="x", expand=True)
         row = tk.Frame(bottom, bg=BG)
         row.pack(fill="x", padx=10, pady=8)
         self.entry = tk.Entry(row, font=FONT, relief="flat", bg="#2b2d31", fg=FG, insertbackground=FG)
@@ -164,6 +174,9 @@ class ArzenWindow:
             self.append(value)
         elif kind == "status":
             self.status.config(text=value)
+        elif kind == "engine":
+            text, color = ENGINE_LABELS.get(value, ("", SUB))
+            self.engine.config(text=text, fg=color)
         elif kind == "busy":
             self.set_busy(value)
         elif kind == "pending":

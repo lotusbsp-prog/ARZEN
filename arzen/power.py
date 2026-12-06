@@ -52,6 +52,17 @@ def power_status() -> PowerStatus | None:
     )
 
 
+def power_short(status: PowerStatus | None) -> str | None:
+    """상태 표시줄용 짧은 문구."""
+    if status is None or status.no_battery:
+        return None
+    if status.on_ac is False:
+        return f"배터리 {status.percent}%" if status.percent is not None else "배터리 사용 중"
+    if status.saver:
+        return "절전 모드"
+    return None
+
+
 def power_warning(status: PowerStatus | None) -> str | None:
     if status is None or status.no_battery:
         return None

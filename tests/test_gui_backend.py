@@ -292,13 +292,24 @@ class PowerTest(unittest.TestCase):
         self.assertIn("잔량 42%", power_warning(PowerStatus(False, 42, False, False)))
         self.assertIn("절전 모드", power_warning(PowerStatus(True, 90, True, False)))
 
+    def test_short_labels(self):
+        from arzen.power import PowerStatus, power_short
+        self.assertIsNone(power_short(None))
+        self.assertIsNone(power_short(PowerStatus(True, 80, False, False)))
+        self.assertIsNone(power_short(PowerStatus(None, None, False, True)))
+        self.assertEqual(power_short(PowerStatus(False, 60, False, False)), "배터리 60%")
+        self.assertEqual(power_short(PowerStatus(False, None, False, False)), "배터리 사용 중")
+        self.assertEqual(power_short(PowerStatus(True, 90, True, False)), "절전 모드")
+
     def test_controller_shows_warning(self):
         def factory(settings, root, backend, write, notify, **kw):
             return Session(Assistant(Conversation(EchoBackend(), "s"), None, None, write=write), None)
         ctl = ChatController(Settings(warmup=False), Path("."), session_factory=factory,
                              server=FakeServer(), backend=HealthBackend(),
-                             power_check=lambda: "배터리로 동작 중이에요")
+                             power_check=lambda: "배터리로 동작 중이에요",
+                             power_label=lambda: "배터리 42%")
         ctl.start().join()
         events = drain(ctl.events)
         self.assertIn(("text", "[안내] 배터리로 동작 중이에요\n"), events)
-        self.assertIn(("status", "준비 완료 · 배터리로 동작 중이에요"), events)
+        self.assertIn(("status", "준비 완료 · 배터리 42%"), events)   # 상태 표시줄은 짧게
+        self.assertIn(("engine", "on"), events)

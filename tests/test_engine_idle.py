@@ -80,7 +80,7 @@ class EngineSavingTest(unittest.TestCase):
         settings = Settings(planner_enabled=False, warmup=False, engine_idle_minutes=idle)
         self.ctl = ChatController(settings, self.root, session_factory=build_session,
                                   server=self.server, backend=self.backend,
-                                  power_check=lambda: None, on_demand=on_demand, clock=self.clock)
+                                  power_check=lambda: None, power_label=lambda: None, on_demand=on_demand, clock=self.clock)
         self.ctl._spawn = lambda target, *a: target(*a)  # 감시 스레드 없이 바로 실행
         self.ctl._idle_watch = lambda: None
         return self.ctl
@@ -99,7 +99,8 @@ class EngineSavingTest(unittest.TestCase):
         ctl.start()
         events = drain(ctl.events)
         self.assertIn(("ready", None), events)
-        self.assertIn(("status", "대기 중 · 엔진은 말 걸면 켜져요"), events)
+        self.assertIn(("status", "대기 중 (말 걸면 엔진을 켜요)"), events)
+        self.assertIn(("engine", "off"), events)
         self.assertEqual(self.server.starts, 0)
         self.assertEqual(self.backend.calls, 0)          # 지난 대화 요약도 미룸
         store = ctl.session.memory.store
@@ -128,11 +129,15 @@ class EngineSavingTest(unittest.TestCase):
         self.assertEqual(ctl.session.assistant.conv.history, [])
         store = ctl.session.memory.store
         self.assertEqual([s.summary for s in store.recent_summaries()], ["- 사용자가 안녕이라고 인사했다"])
-        self.assertIn("엔진을 껐어요", "".join(v for k, v in drain(ctl.events) if k == "text"))
+        events = drain(ctl.events)
+        self.assertIn("엔진을 껐어요", "".join(v for k, v in events if k == "text"))
+        self.assertIn(("engine", "off"), events)
         self.assertFalse(ctl.check_idle())               # 이미 꺼짐
 
         ctl.submit("다시")                               # 말 걸면 다시 켜짐
         self.assertEqual(self.server.starts, 2)
+        events = drain(ctl.events)
+        self.assertLess(events.index(("engine", "starting")), events.index(("engine", "on")))
         self.assertTrue(self.backend.alive)
 
     def test_idle_keeps_engine_when_busy_or_not_ours(self):
@@ -163,10 +168,30 @@ class EngineSavingTest(unittest.TestCase):
         self.clock.t += 10 ** 6
         self.assertFalse(ctl.check_idle())
 
+    def test_external_engine_label(self):
+        self.backend.alive = True                        # 따로 켜 둔 엔진
+        self.server.ensure_running = lambda backend, on_status=None: False
+        ctl = self.make(on_demand=False)
+        ctl.start()
+        events = drain(ctl.events)
+        self.assertIn(("engine", "external"), events)
+        self.assertIn("자동으로 끄지 않아요", "".join(v for k, v in events if k == "text"))
+        ctl.submit("안녕")
+        self.clock.t += 61
+        self.assertFalse(ctl.check_idle())               # 외부 엔진은 안 끔
+
+        ctl2 = self.make(on_demand=True)                 # 필요할 때 켜기 모드에서도 외부 표시
+        ctl2.start()
+        self.assertIn(("engine", "external"), drain(ctl2.events))
+        ctl2.session.memory.store.close()
+
     def test_normal_mode_starts_engine_at_once(self):
         ctl = self.make(on_demand=False)
         ctl.start()
         self.assertEqual(self.server.starts, 1)
+        events = drain(ctl.events)
+        self.assertIn(("engine", "on"), events)
+        self.assertNotIn("자동으로 끄지 않아요", "".join(v for k, v in events if k == "text"))
 
 
 if __name__ == "__main__":
