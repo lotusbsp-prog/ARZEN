@@ -3,7 +3,8 @@
 실행: scripts\\arzen.bat  (또는 pythonw gui.pyw)
 - 엔진(llama-server)이 꺼져 있으면 자동으로 켜고, 창을 닫으면 같이 끈다.
 - 전역 단축키(기본 Ctrl+Alt+A)로 어디서든 창을 부르고, 다시 누르면 내린다. Esc도 내리기.
-- --minimized: 작업 표시줄에 내린 채로 시작 (Windows 시작 시 자동 실행용)
+- --minimized: 작업 표시줄에 내린 채로 시작, 엔진은 말 걸 때 켬 (Windows 시작 시 자동 실행용)
+- engine_idle_minutes(기본 30분) 동안 안 쓰면 대화를 기억으로 정리하고 엔진을 꺼서 VRAM을 돌려준다.
 - 화면 코드만 여기 있고, 실제 처리는 arzen/controller.py 가 백그라운드에서 한다.
 """
 from __future__ import annotations
@@ -172,7 +173,10 @@ class ArzenWindow:
                 self.approval.pack_forget()
         elif kind == "ready":
             self.ready = True
-            self.append("아르젠 준비 완료. (/초기화: 대화 문맥 비우기)\n")
+            if self.ctl.on_demand:
+                self.append("아르젠 대기 중. 말을 걸면 엔진을 켜요. (/초기화: 대화 문맥 비우기)\n")
+            else:
+                self.append("아르젠 준비 완료. (/초기화: 대화 문맥 비우기)\n")
             self.entry.focus_set()
         elif kind == "fatal":
             self.status.config(text="시작 실패")
@@ -232,9 +236,11 @@ def main() -> None:
         messagebox.showinfo("ARZEN", f"아르젠이 이미 켜져 있어요.\n{key}(으)로 불러 주세요.")
         root.destroy()
         return
+    minimized = "--minimized" in sys.argv
     root = tk.Tk()
-    ArzenWindow(root, ChatController(settings, ROOT),
-                hotkey=settings.hotkey, minimized="--minimized" in sys.argv)
+    # 자동 실행(--minimized)일 때는 엔진을 바로 띄우지 않는다 (말 걸 때 켬 → 부팅 직후 VRAM 아낌)
+    controller = ChatController(settings, ROOT, on_demand=settings.engine_on_demand or minimized)
+    ArzenWindow(root, controller, hotkey=settings.hotkey, minimized=minimized)
     root.mainloop()
 
 

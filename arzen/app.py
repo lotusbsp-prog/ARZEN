@@ -50,6 +50,29 @@ class Session:
                 notify(f"[경고] 예열 실패, 첫 응답이 느릴 수 있어요: {e}")
                 return
 
+    def catch_up(self, notify: Callable[[str], None] = print) -> None:
+        """엔진이 막 켜졌을 때: 미뤄 둔 지난 대화 요약을 정리하고 기억 문맥을 새로 읽는다."""
+        if not self.memory:
+            return
+        if self.memory.store.pending_sessions(exclude=self.memory.session_id):
+            notify("지난 대화 정리 중...")
+            try:
+                self.memory.summarize_pending()
+            except LLMError as e:
+                notify(f"[경고] 지난 대화 정리 실패, 다음에 다시 시도해요: {e}")
+        self.assistant.conv.memory_context = self.memory.build_context()
+
+    def rest(self, notify: Callable[[str], None] = print) -> None:
+        """엔진을 끄기 전: 지금까지 대화를 기억으로 정리하고 새 대화로 넘어간다."""
+        if self.memory:
+            try:
+                self.memory.finish()
+            except LLMError as e:
+                notify(f"[경고] 대화 정리 실패, 다음에 다시 시도해요: {e}")
+            self.memory.session_id = self.memory.store.start_session()
+            self.assistant.conv.memory_context = self.memory.build_context()
+        self.assistant.conv.reset()
+
     def close(self, notify: Callable[[str], None] = print) -> None:
         """세션 종료: 이번 대화를 기억으로 정리한다. 실패해도 다음 실행 때 다시 정리된다."""
         try:
@@ -75,7 +98,9 @@ def build_session(
     write: Writer = print,
     notify: Callable[[str], None] = print,
     alert: Callable[[str], None] | None = None,
+    defer_summary: bool = False,
 ) -> Session:
+    """defer_summary=True: 엔진 없이 시작 (지난 대화 요약은 엔진이 켜질 때 Session.catch_up 에서)."""
     try:
         paths = resolve_paths(root, settings.data_dir)
     except ValueError as e:
@@ -99,13 +124,16 @@ def build_session(
             context_max_chars=settings.memory_context_max_chars,
             skip_question=is_recall_question,
         )
-        if store.pending_sessions():
-            notify("(지난 대화를 정리하는 중...)")
-        try:
-            memory.begin()
-        except LLMError as e:
-            notify(f"[경고] 지난 대화 정리 실패, 다음 실행 때 다시 시도해요: {e}")
+        if defer_summary:
             memory.session_id = store.start_session()
+        else:
+            if store.pending_sessions():
+                notify("(지난 대화를 정리하는 중...)")
+            try:
+                memory.begin()
+            except LLMError as e:
+                notify(f"[경고] 지난 대화 정리 실패, 다음 실행 때 다시 시도해요: {e}")
+                memory.session_id = store.start_session()
         memory_context = memory.build_context()
 
     conv = Conversation(

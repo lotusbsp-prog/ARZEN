@@ -33,6 +33,8 @@ class Settings:
     disable_thinking: bool = True
     warmup: bool = True              # 시작할 때 지시문 미리 읽히기 (첫 응답 속도 개선)
     auto_start_server: bool = True   # GUI가 llama-server를 직접 띄움
+    engine_on_demand: bool = False   # 창만 먼저 켜 두고 엔진은 처음 말 걸 때 켜기 (--minimized 시작은 항상 이 방식)
+    engine_idle_minutes: int = 30    # 이 시간(분) 동안 안 쓰면 엔진을 꺼서 VRAM 반납. 0이면 안 끔
     hotkey: str = "ctrl+alt+a"       # 어디서든 창 부르기. 비우면 끔 (예: "ctrl+shift+space")
     model_file: str = ""             # 비우면 models 폴더의 첫 번째 .gguf
     ctx_size: int = 8192

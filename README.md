@@ -91,6 +91,11 @@ ARZEN/
   단축키는 config.json의 `"hotkey"`로 바꿈 (예: `"ctrl+shift+space"`, 빈 문자열이면 끔).
 - **Windows 시작 시 자동 실행**: `scripts\startup_on.bat` (작업 표시줄에 내린 채로 시작), 끄기는 `startup_off.bat`.
 - 이미 켜져 있을 때 또 실행하면 새 창을 띄우지 않고 안내만 한다.
+- **엔진 절약 (VRAM 반납)**
+  - 30분 동안 안 쓰면 그동안 대화를 기억으로 정리하고 엔진을 끈다. 다음에 말 걸면 다시 켠다 (모델 불러오는 시간만큼 첫 답이 늦음).
+    시간은 `"engine_idle_minutes"`로 바꾸고, `0`이면 안 끈다.
+  - 자동 실행(`--minimized`)으로 켜지면 엔진은 처음 말 걸 때 켠다. 직접 켤 때도 이렇게 하려면 `"engine_on_demand": true`.
+  - `start_server.bat`으로 따로 켠 엔진은 끄지 않는다.
 
 ### 터미널로 실행
 
