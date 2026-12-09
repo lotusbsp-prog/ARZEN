@@ -124,6 +124,22 @@ class MemoryManager:
             return
         self.store.end_session(sid, self._summarize(sid))
 
+    def refilter_summaries(self) -> int:
+        """예전에 저장된 요약에도 지금 규칙(추측·근거 없음·기억 질문 제외)을 적용한다. 엔진 필요 없음.
+        바뀐 세션 수를 돌려준다. 처음 바꿀 때 DB를 arzen.before-cleanup.db 로 한 번 백업한다."""
+        changes: list[tuple[int, str]] = []
+        for sid, summary in self.store.summarized_sessions():
+            messages = drop_recall_exchanges(self.store.messages(sid), self.skip_question)
+            transcript = format_transcript(messages, self.transcript_max_chars)
+            cleaned = clean_summary(summary, transcript) if messages else NO_MEMORY
+            if cleaned != summary:
+                changes.append((sid, cleaned))
+        if changes:
+            self.store.backup_to(self.store.path.with_name("arzen.before-cleanup.db"))
+            for sid, cleaned in changes:
+                self.store.set_summary(sid, cleaned)
+        return len(changes)
+
     def summarize_pending(self) -> int:
         count = 0
         for sid in self.store.pending_sessions(exclude=self.session_id):

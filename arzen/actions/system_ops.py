@@ -85,6 +85,11 @@ class SystemOps(ABC):
     def beep(self) -> None:
         """알림 소리."""
 
+    def system_stats(self) -> dict:
+        """컴퓨터 상태. 키(있는 것만): cpu(%), mem_used/mem_total(바이트),
+        disks[(드라이브, 남은, 전체)], power(PowerStatus), gpus[(이름, 사용MB, 전체MB, 사용률%)]"""
+        raise OpsError("이 환경은 컴퓨터 상태 확인을 지원하지 않아요.")
+
     def get_clipboard(self) -> str:
         """클립보드의 글자. 글자가 아니면(그림 등) 빈 문자열."""
         raise OpsError("이 환경은 클립보드를 지원하지 않아요.")
@@ -190,6 +195,95 @@ class WindowsOps(SystemOps):
             winsound.MessageBeep(winsound.MB_ICONASTERISK)
         except Exception:
             pass
+
+    # --- 컴퓨터 상태 ---
+    def system_stats(self) -> dict:
+        stats: dict = {}
+        for key, fn in (("cpu", self._cpu_percent), ("mem", self._memory),
+                        ("disks", self._disks), ("gpus", self._gpus)):
+            try:
+                value = fn()
+            except Exception:
+                continue  # 하나 실패해도 나머지는 보여 준다
+            if key == "mem":
+                stats["mem_used"], stats["mem_total"] = value
+            elif value is not None:
+                stats[key] = value
+        from ..power import power_status
+        stats["power"] = power_status()
+        return stats
+
+    @staticmethod
+    def _cpu_percent(interval: float = 0.3) -> float:
+        import ctypes
+        import time
+        from ctypes import wintypes
+
+        def sample():
+            idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+            ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
+            as_int = lambda ft: (ft.dwHighDateTime << 32) | ft.dwLowDateTime  # noqa: E731
+            return as_int(idle), as_int(kernel), as_int(user)
+
+        i1, k1, u1 = sample()
+        time.sleep(interval)
+        i2, k2, u2 = sample()
+        total = (k2 - k1) + (u2 - u1)  # kernel 시간에 idle 시간이 포함돼 있다
+        return 0.0 if total <= 0 else max(0.0, min(100.0, (1 - (i2 - i1) / total) * 100))
+
+    @staticmethod
+    def _memory() -> tuple[int, int]:
+        import ctypes
+        from ctypes import wintypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        m = MEMORYSTATUSEX()
+        m.dwLength = ctypes.sizeof(m)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            raise OSError("GlobalMemoryStatusEx 실패")
+        return m.ullTotalPhys - m.ullAvailPhys, m.ullTotalPhys
+
+    @staticmethod
+    def _disks() -> list[tuple[str, int, int]]:
+        import ctypes
+        import shutil
+        kernel32 = ctypes.windll.kernel32
+        mask = kernel32.GetLogicalDrives()
+        disks = []
+        for i in range(26):
+            if not mask & (1 << i):
+                continue
+            root = f"{chr(65 + i)}:\\"
+            if kernel32.GetDriveTypeW(root) != 3:  # DRIVE_FIXED (내장 디스크)만
+                continue
+            try:
+                usage = shutil.disk_usage(root)
+            except OSError:
+                continue
+            disks.append((root[:2], usage.free, usage.total))
+        return disks
+
+    def _gpus(self) -> list[tuple[str, int, int, int]] | None:
+        import shutil
+        if not shutil.which("nvidia-smi"):
+            return None
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, creationflags=self._NO_WINDOW,
+        ).stdout
+        gpus = []
+        for line in out.strip().splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) == 4:
+                gpus.append((parts[0], int(float(parts[1])), int(float(parts[2])), int(float(parts[3]))))
+        return gpus or None
 
     # --- 클립보드 (ctypes, 유니코드 글자만) ---
     _CF_UNICODETEXT = 13

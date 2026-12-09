@@ -16,7 +16,7 @@ from ..security import SecurityError, authorize, check_terminate_target
 from .apps import AppEntry, AppRegistry, normalize
 from .files import FileManager
 from .system_ops import OpsError, SystemOps
-from .timers import TimerManager
+from .timers import TimerManager, describe_time
 from .routines import RoutineStore
 from .todos import TodoStore
 
@@ -26,6 +26,49 @@ RESOLVED_TOOLS = {"file.open", "file.move", "file.delete", "todo.delete", "skill
 FORGET_LIMIT = 30  # 한 번에 지울 수 있는 기억 수
 MAX_PLAN_ACTIONS = 15  # 루틴을 펼친 뒤 한 번에 실행할 최대 작업 수
 CLIPBOARD_MAX_CHARS = 3000  # 엔진 문맥(8192토큰)을 넘지 않게
+BRIEF_MAX_TODOS = 5
+
+_STAT_ITEMS = {
+    "battery": "battery", "배터리": "battery", "전원": "battery",
+    "cpu": "cpu", "씨피유": "cpu", "프로세서": "cpu",
+    "ram": "ram", "램": "ram", "메모리": "ram", "memory": "ram",
+    "disk": "disk", "디스크": "disk", "용량": "disk", "저장공간": "disk", "ssd": "disk", "하드": "disk",
+    "gpu": "gpu", "그래픽": "gpu", "그래픽카드": "gpu", "vram": "gpu",
+}
+
+
+def _gb(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f}GB"
+
+
+def format_stats(stats: dict, item: str = "") -> str:
+    """system_stats 결과를 한국어로. item이 있으면 그 항목만 (없는 항목이면 전부)."""
+    key = _STAT_ITEMS.get(item.strip().lower().replace(" ", ""), "")
+    lines: list[str] = []
+    want = lambda k: not key or key == k  # noqa: E731
+    p = stats.get("power")
+    if want("battery"):
+        if p is None or p.no_battery:
+            lines.append("배터리: 없음 (데스크톱이거나 확인할 수 없어요)")
+        else:
+            pct = f"{p.percent}%" if p.percent is not None else "잔량 모름"
+            plug = {True: "충전기 연결됨", False: "배터리 사용 중"}.get(p.on_ac, "")
+            saver = ", 절전 모드" if p.saver else ""
+            lines.append(f"배터리: {pct} ({plug}{saver})" if plug else f"배터리: {pct}{saver}")
+    if want("cpu") and "cpu" in stats:
+        lines.append(f"CPU 사용률: {stats['cpu']:.0f}%")
+    if want("ram") and "mem_total" in stats:
+        used, total = stats["mem_used"], stats["mem_total"]
+        lines.append(f"메모리: {_gb(used)} / {_gb(total)} 사용 ({used / total * 100:.0f}%)")
+    if want("disk") and stats.get("disks"):
+        for drive, free, total in stats["disks"]:
+            lines.append(f"{drive} 드라이브: {_gb(free)} 남음 (전체 {_gb(total)})")
+    if want("gpu"):
+        for name, used, total, util in stats.get("gpus") or []:
+            lines.append(f"그래픽카드 {name}: 사용률 {util}%, VRAM {used / 1024:.1f} / {total / 1024:.1f}GB")
+        if key == "gpu" and not stats.get("gpus"):
+            lines.append("그래픽카드: NVIDIA 그래픽카드를 찾지 못했어요 (내장 그래픽은 확인 못 해요)")
+    return "\n".join(lines) if lines else "확인할 수 있는 정보가 없어요."
 
 WEEKDAYS = "월화수목금토일"
 _SAFE_IMAGE = re.compile(r"^[A-Za-z0-9 ._\-]{1,60}$")
@@ -153,6 +196,8 @@ class ActionEngine:
             "timer.list": lambda a: self.timers.list(),
             "timer.cancel": lambda a: self.timers.cancel(a.get("id")),
             "system.time": self._time,
+            "system.briefing": lambda a: self.briefing(),
+            "system.info": lambda a: format_stats(self.ops.system_stats(), a.get("item", "")),
             "clipboard.read": self._clipboard_read,
             "clipboard.write": self._clipboard_write,
             "file.list": lambda a: self.files.list_folder(a["folder"]),
@@ -353,6 +398,26 @@ class ActionEngine:
         self.ops.set_clipboard(text)
         preview = text if len(text) <= 40 else text[:40] + "…"
         return f"클립보드에 복사했어요: {preview}"
+
+    def briefing(self, now: datetime | None = None) -> str:
+        """오늘 브리핑: 날짜·시각, 남은 할 일, 걸어 둔 알람. 엔진(LLM) 없이 만든다."""
+        now = now or datetime.now(KST)
+        ampm = "오전" if now.hour < 12 else "오후"
+        lines = [f"{now.month}월 {now.day}일 ({WEEKDAYS[now.weekday()]}) {ampm} {now.hour % 12 or 12}시 {now.minute}분"]
+        todos = self.todos.pending()
+        if todos:
+            shown = todos[:BRIEF_MAX_TODOS]
+            more = f" 외 {len(todos) - len(shown)}개" if len(todos) > len(shown) else ""
+            lines.append(f"남은 할 일 {len(todos)}개: " + ", ".join(f"{t.id}. {t.text}" for t in shown) + more)
+        else:
+            lines.append("남은 할 일은 없어요.")
+        timers = self.timers.upcoming()
+        if timers:
+            first = timers[0]
+            lines.append(f"알람 {len(timers)}개 · 다음: {describe_time(first.target, now)} {first.message}")
+        if self.todos.load_warning:
+            lines.append(f"(할 일 파일 경고: {self.todos.load_warning})")
+        return "\n".join(lines)
 
     def _time(self, args: dict[str, str]) -> str:
         now = datetime.now(KST)

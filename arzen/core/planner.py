@@ -116,6 +116,9 @@ _PLANNER_TEMPLATE = """너는 AI 비서 '아르젠'의 요청 분류기다. 사�
 사용자: 다운로드에 있는 pdf 문서 폴더로 옮겨 → {{"type": "action", "actions": [{{"tool": "file.move", "args": {{"folder": "다운로드", "pattern": "*.pdf", "dest": "문서"}}}}]}}
 사용자: 다운로드에 zip 파일 다 지워 → {{"type": "action", "actions": [{{"tool": "file.delete", "args": {{"folder": "다운로드", "pattern": "*.zip"}}}}]}}
 사용자: 바탕화면에서 hwp 빼고 다 지워 → {{"type": "action", "actions": [{{"tool": "file.delete", "args": {{"folder": "바탕화면", "pattern": "*", "exclude": "*.hwp"}}}}]}}
+사용자: 브리핑해줘 → {{"type": "action", "actions": [{{"tool": "system.briefing", "args": {{}}}}]}}
+사용자: 배터리 몇 퍼야 → {{"type": "action", "actions": [{{"tool": "system.info", "args": {{"item": "battery"}}}}]}}
+사용자: 컴퓨터 상태 어때 → {{"type": "action", "actions": [{{"tool": "system.info", "args": {{}}}}]}}
 사용자: 방금 복사한 거 요약해줘 → {{"type": "action", "actions": [{{"tool": "clipboard.read", "args": {{}}}}]}}
 사용자: 방금 답변 복사해줘 → {{"type": "action", "actions": [{{"tool": "clipboard.write", "args": {{}}}}]}}
 사용자: 막걸리 만드는 법 알려줘 → {{"type": "chat"}}

@@ -25,6 +25,8 @@
 | 루틴 | 게임 모드 만들어줘: 디코랑 롤 켜고 볼륨 올려, 게임 모드 켜줘, 루틴 뭐 있어 | 단계 등급대로 (삭제는 승인) |
 | 새 기능 | (도구가 없는 작업) 바탕화면에 날짜 폴더 만들어줘, 만든 기능 뭐 있어, 그거 고쳐줘, 그 기능 지워 | 처음·고친 뒤 한 번 승인, 지우기 승인 |
 | 클립보드 | 방금 복사한 거 요약해줘 / 번역해줘, 방금 답변 복사해줘 | 바로 실행 |
+| 브리핑 | 브리핑해줘 (켤 때·날짜 바뀐 뒤 처음 부를 때 자동으로: 날짜, 남은 할 일, 알람) | 바로 실행 |
+| 컴퓨터 상태 | 배터리 몇 퍼야, 램 얼마나 써, C드라이브 남은 용량, 컴퓨터 상태 어때 | 바로 실행 |
 | 기타 | 지금 몇 시야, 아르젠 꺼줘 | 바로 실행 |
 
 ※ 여러 PC에서 같은 기억·할 일·루틴·만든 기능을 쓰려면 `config.json`의 `data_dir`을 동기화 폴더로 (SETUP.md).
@@ -58,8 +60,9 @@ ARZEN/
 │     └─ think_filter.py    # <think> 블록 제거
 ├─ skills/                  # 아르젠이 만든 기능 파일들 + 승인 기록(registry.json)
 ├─ check.py                 # 설치 점검 (scripts\check.bat)
+├─ selftest.py              # 실제 Windows 기능 점검 (scripts\selftest.bat, 아무것도 지우지 않음)
 ├─ SETUP.md                 # 새 PC 설치 안내
-├─ scripts/                 # arzen.bat(창), run.bat(터미널), check.bat(점검), start_server.bat(엔진), startup_on/off.bat(자동 실행)
+├─ scripts/                 # arzen.bat(창), run.bat(터미널), check.bat(점검), start_server.bat(엔진), startup_on/off.bat(자동 실행), selftest.bat(전체 점검)
 ├─ tests/                   # 단위 테스트
 ├─ models/                  # (Git 제외) GGUF 모델 파일
 └─ tools/llama.cpp/         # (Git 제외) llama.cpp 실행 파일

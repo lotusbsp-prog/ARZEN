@@ -136,6 +136,8 @@ class ArzenWindow:
             self.show()
 
     def show(self) -> None:
+        if self.ready and not self.closing:
+            self.ctl.brief_if_new_day()  # 며칠 켜 둔 채로 쓰면 날짜가 바뀐 뒤 처음 부를 때 브리핑
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)
@@ -230,7 +232,7 @@ class ArzenWindow:
     def _tag_for(line: str) -> str:
         if line.startswith("나>"):
             return "user"
-        if line.startswith(("(", "[")):
+        if line.startswith(("(", "[", "·")):
             return "sys"
         return "arzen"
 

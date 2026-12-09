@@ -185,3 +185,43 @@ class SummaryCleanTest(unittest.TestCase):
         self.assertNotIn("스키", sent)
         self.assertEqual([x.summary for x in self.store.recent_summaries()],
                          ["- 사용자는 막걸리를 만들고 있다"])
+
+
+class RefilterTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = MemoryStore(Path(self.tmp.name) / "arzen.db")
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def add(self, msgs, summary):
+        sid = self.store.start_session()
+        for role, text in msgs:
+            self.store.add_message(sid, role, text)
+        self.store.end_session(sid, summary)
+        return sid
+
+    def test_old_summaries_cleaned_once_with_backup(self):
+        from arzen.assistant import is_recall_question
+        bad = self.add([("user", "메모장 켜줘"), ("assistant", "메모장을 실행했어요.")],
+                       "- 사용자가 메모장을 실행했다  \n- 사용자가 스키에 대해 이야기했을 수 있음")
+        good = self.add([("user", "요즘 막걸리를 만들고 있어")], "- 사용자는 막걸리를 만들고 있다")
+        recall = self.add([("user", "스키 얘기 했었나?"), ("assistant", "기억에 없어요.")],
+                          "- 사용자가 스키 얘기를 했다")
+        self.add([("user", "ㅎㅇ")], NO_MEMORY)
+        mgr = MemoryManager(self.store, ScriptedBackend(fail=True), skip_question=is_recall_question)
+
+        self.assertEqual(mgr.refilter_summaries(), 2)           # 엔진 없이 동작 (fail 백엔드)
+        got = {s.session_id: s.summary for s in self.store.recent_summaries(10)}
+        self.assertEqual(got[bad], "- 사용자가 메모장을 실행했다")
+        self.assertEqual(got[good], "- 사용자는 막걸리를 만들고 있다")
+        self.assertNotIn(recall, got)                           # 기억 질문뿐이던 세션 → '없음'
+        backup = Path(self.tmp.name) / "arzen.before-cleanup.db"
+        self.assertTrue(backup.exists())
+        old = MemoryStore(backup)
+        self.assertIn("스키", dict(old.summarized_sessions())[bad])  # 백업엔 원래 요약
+        old.close()
+
+        self.assertEqual(mgr.refilter_summaries(), 0)           # 두 번째부터는 바뀔 게 없음

@@ -134,6 +134,12 @@ def build_session(
             except LLMError as e:
                 notify(f"[경고] 지난 대화 정리 실패, 다음 실행 때 다시 시도해요: {e}")
                 memory.session_id = store.start_session()
+        try:
+            cleaned = memory.refilter_summaries()
+            if cleaned:
+                notify(f"(예전 기억 요약 {cleaned}개에서 추측·근거 없는 문장을 정리했어요)")
+        except Exception as e:  # 정리 실패해도 시작은 계속
+            notify(f"[경고] 예전 기억 정리 실패: {e}")
         memory_context = memory.build_context()
 
     conv = Conversation(

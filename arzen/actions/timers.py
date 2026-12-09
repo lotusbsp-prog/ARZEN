@@ -155,6 +155,11 @@ class TimerManager:
                   for e in entries]
         return "\n".join(lines)
 
+    def upcoming(self) -> list[TimerEntry]:
+        """남은 타이머 (울릴 시각 순)."""
+        with self._lock:
+            return sorted(self._timers.values(), key=lambda e: e.target)
+
     def cancel(self, tid: str | None) -> str:
         with self._lock:
             if tid:

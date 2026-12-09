@@ -22,11 +22,13 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from .app import Session, build_session, make_backend
 from .config import Settings
+from .memory.store import KST
 from .power import power_short, power_status, power_warning
 from .server import LlamaServerManager, ServerError
 
@@ -63,6 +65,7 @@ class ChatController:
         self.last_used = clock()
         self._stop = threading.Event()
         self._deferred = False
+        self._briefed_on: str | None = None  # 브리핑을 보여 준 날짜
 
     # --- 화면 → 컨트롤러 ---
     def start(self) -> threading.Thread:
@@ -112,6 +115,7 @@ class ChatController:
                 and getattr(self.server, "process", None) is None:
             self._emit("text", "(따로 켜 둔 엔진을 쓰고 있어요. 이 엔진은 안 써도 자동으로 끄지 않아요.)\n")
         self.last_used = self._clock()
+        self.brief_if_new_day()
         if self.idle_seconds and self.settings.auto_start_server:
             self._spawn(self._idle_watch)
         self._emit("busy", False)
@@ -131,6 +135,21 @@ class ChatController:
                 self._emit("busy", False)
                 if self.session.assistant.exit_requested:
                     self._emit("exit", None)
+
+    def brief_if_new_day(self, today: str | None = None) -> bool:
+        """오늘 아직 브리핑을 안 보여 줬으면 보여 준다 (켤 때, 날짜가 바뀐 뒤 처음 부를 때)."""
+        if not self.settings.briefing or self.session is None:
+            return False
+        engine = self.session.assistant.engine
+        if engine is None:
+            return False
+        today = today or datetime.now(KST).date().isoformat()
+        if self._briefed_on == today:
+            return False
+        self._briefed_on = today
+        lines = engine.briefing().splitlines()
+        self._emit("text", "\n".join([f"[브리핑] {lines[0]}"] + [f"· {l}" for l in lines[1:]]) + "\n")
+        return True
 
     def _ensure_engine(self) -> None:
         """엔진이 꺼져 있으면 켜고, 미뤄 둔 기억 정리·예열까지 한다."""

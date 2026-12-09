@@ -114,6 +114,30 @@ class MemoryStore:
             (now_kst(), summary, session_id), commit=True,
         )
 
+    def summarized_sessions(self) -> list[tuple[int, str]]:
+        """요약이 있는 (내용이 '없음'이 아닌) 세션: (id, 요약)."""
+        _, rows = self._exec(
+            "SELECT id, summary FROM sessions WHERE summary IS NOT NULL AND summary != '' "
+            "AND summary != ? ORDER BY id", (NO_MEMORY,),
+        )
+        return [(r[0], r[1]) for r in rows]
+
+    def set_summary(self, session_id: int, summary: str) -> None:
+        """요약만 바꾼다 (끝난 시각은 그대로)."""
+        self._exec("UPDATE sessions SET summary = ? WHERE id = ?", (summary, session_id), commit=True)
+
+    def backup_to(self, dest: Path) -> bool:
+        """DB 전체를 dest에 복사한다. 이미 있으면 건드리지 않고 False."""
+        if str(self.path) == ":memory:" or dest.exists():
+            return False
+        with self._lock:
+            target = sqlite3.connect(dest)
+            try:
+                self._conn.backup(target)
+            finally:
+                target.close()
+        return True
+
     def delete_session_if_empty(self, session_id: int) -> bool:
         with self._lock:
             if self.message_count(session_id) > 0:

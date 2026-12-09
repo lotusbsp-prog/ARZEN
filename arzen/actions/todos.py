@@ -94,6 +94,11 @@ class TodoStore:
         lines += [f"  {i.line()}" for i in todo + done]
         return "\n".join(lines)
 
+    def pending(self) -> list[TodoItem]:
+        """아직 안 한 할 일 (번호 순)."""
+        with self._lock:
+            return [i for i in self.items if not i.done]
+
     def mark_done(self, id_text: str) -> str:
         with self._lock:
             targets = self._select(id_text, allow_groups=False)
